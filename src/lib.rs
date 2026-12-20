@@ -75,7 +75,7 @@ impl CphExtension {
              ⏱️ Time: {}\n\
              💾 Memory: {} MB\n\
              📝 Tests: {}\n\n\
-             Created files:\n",
+             Planned files:\n",
             problem.name,
             problem.group,
             problem.url,
@@ -90,7 +90,9 @@ impl CphExtension {
         }
 
         output_text.push_str(&format!(
-            "\n✨ Ready to solve! Open {} to start coding.",
+            "\nNote: Zed's WASM sandbox prevents slash commands from writing files directly.\n\
+             Run `cph-companion` to create files automatically on receive.\n\
+             Target solution path: {}",
             files.solution_file
         ));
 
@@ -173,29 +175,28 @@ impl CphExtension {
 
         let text = match subcommand {
             "start" => {
-                "🚀 Starting CPH Server...\n\n\
-                 To receive problems automatically from competitive-companion:\n\n\
-                 1. Install the companion server (one time):\n\
-                    ```bash\n\
-                    cargo install cph-server\n\
-                    ```\n\n\
-                 2. Run the server:\n\
-                    ```bash\n\
-                    cph-server --port 10045 --dir ./problems\n\
-                    ```\n\n\
-                 3. Click competitive-companion icon on any problem page\n\n\
-                 The server will create files automatically!"
+                "Starting CPH Companion...\n\n\
+                 Note: Zed's WASM extension API does not support custom sidebar panels,\n\
+                 binding local HTTP ports, or executing compilers directly.\n\n\
+                 Run the included companion server + GUI from this repo:\n\
+                 ```bash\n\
+                 cargo run --manifest-path companion/Cargo.toml --release -- --dir ./problems --open\n\
+                 ```\n\n\
+                 It listens for:\n\
+                 • Competitive Companion on :10045 and :27121\n\
+                 • cph-submit on http://127.0.0.1:27121/getSubmit\n\
+                 • CPH-style GUI at http://127.0.0.1:27121"
                     .to_string()
             }
-            "stop" => "🛑 Stopping CPH Server...\n\n\
-                       Press Ctrl+C in the terminal running cph-server."
+            "stop" => "Stopping CPH Companion...\n\n\
+                       Press Ctrl+C in the terminal running cph-companion."
                 .to_string(),
             _ => {
-                "📡 CPH Server Commands:\n\n\
-                 • /cph-server start - How to start the problem receiver\n\
+                "CPH Companion Commands:\n\n\
+                 • /cph-server start - How to launch the companion server + GUI\n\
                  • /cph-server stop  - How to stop the server\n\n\
-                 The server listens for problems from competitive-companion\n\
-                 and creates solution files automatically."
+                 The companion app listens for Competitive Companion & cph-submit,\n\
+                 creates solution files, edits/saves test cases, and runs tests."
                     .to_string()
             }
         };

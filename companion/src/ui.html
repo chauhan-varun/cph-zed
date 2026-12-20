@@ -1,0 +1,1920 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CPH Judge: Results</title>
+<style>
+  :root {
+    --bg: #1e1e1e;
+    --bg-panel: #252526;
+    --bg-card: #222222;
+    --bg-input: #141414;
+    --bg-util: #2d2d2d;
+    --bg-util-hover: #383838;
+    --border: #343434;
+    --border-strong: #454545;
+    --text: #e6e6e6;
+    --text-muted: #9a9a9a;
+    --text-dim: #757575;
+    --blue: #1479c9;
+    --blue-hover: #1a88df;
+    --blue-tc: #43a6ff;
+    --green: #5b9a2d;
+    --green-hover: #67ad34;
+    --green-ac: #2ea043;
+    --red: #c22237;
+    --red-hover: #d6283f;
+    --amber: #d4961a;
+    --amber-hover: #e5a524;
+    --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  /* Dark custom scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #424242;
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #555;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    max-width: 720px;
+    margin: 0 auto;
+    background: var(--bg);
+    border-left: 1px solid #262626;
+    border-right: 1px solid #262626;
+  }
+
+  @media (max-width: 740px) {
+    .app {
+      border: none;
+    }
+  }
+
+  /* Header */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px 8px;
+    background: var(--bg);
+    border-bottom: 1px solid #2a2a2a;
+    flex-shrink: 0;
+  }
+
+  .topbar-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #d8d8d8;
+    letter-spacing: 0.1px;
+    white-space: nowrap;
+  }
+
+  .listener-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: var(--text-muted);
+    background: #272727;
+    border: 1px solid #353535;
+    border-radius: 999px;
+    padding: 2px 8px;
+    white-space: nowrap;
+    cursor: default;
+  }
+
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #666;
+  }
+  .dot.online {
+    background: #3fb950;
+    box-shadow: 0 0 6px rgba(63, 185, 80, 0.7);
+  }
+  .dot.offline {
+    background: #f85149;
+  }
+
+  /* Problem selector strip */
+  .problem-switcher {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    background: #1b1b1b;
+    border-bottom: 1px solid #2a2a2a;
+    flex-shrink: 0;
+  }
+
+  .problem-select {
+    flex: 1;
+    min-width: 0;
+    background: #262626;
+    color: var(--text);
+    border: 1px solid #383838;
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-family: var(--sans);
+    outline: none;
+  }
+  .problem-select:focus {
+    border-color: var(--blue);
+  }
+
+  .save-indicator {
+    font-size: 11px;
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .save-indicator.saving {
+    color: var(--amber);
+  }
+  .save-indicator.saved {
+    color: #56b665;
+  }
+
+  /* Main scrollable area */
+  .content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px 10px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  /* Problem header row */
+  .problem-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 2px 0;
+  }
+
+  .problem-name {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+    color: #f0f0f0;
+    line-height: 1.25;
+    word-break: break-word;
+  }
+
+  .pass-badge {
+    flex-shrink: 0;
+    background: #3a3a3a;
+    color: #d8d8d8;
+    border-radius: 5px;
+    padding: 3px 9px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    margin-top: 2px;
+  }
+  .pass-badge.all-pass {
+    background: #1f5c2d;
+    color: #b7f5c4;
+  }
+  .pass-badge.has-fail {
+    background: #632028;
+    color: #ffc5cb;
+  }
+
+  .problem-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    font-size: 11px;
+    color: var(--text-muted);
+    padding: 0 2px;
+  }
+  .problem-meta .chip {
+    background: #282828;
+    border: 1px solid #353535;
+    border-radius: 4px;
+    padding: 1px 6px;
+    color: #bdbdbd;
+  }
+  .problem-meta a {
+    color: var(--blue-tc);
+    text-decoration: none;
+  }
+  .problem-meta a:hover {
+    text-decoration: underline;
+  }
+
+  /* Submit status banner */
+  .status-banner {
+    display: none;
+    background: #1b2a38;
+    border: 1px solid #2b5a84;
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+    gap: 8px;
+    flex-direction: column;
+  }
+  .status-banner.show {
+    display: flex;
+  }
+  .status-banner.success {
+    background: #193020;
+    border-color: #2ea043;
+  }
+  .status-banner-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .status-banner-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  /* Compile error box */
+  .ce-box {
+    display: none;
+    background: #2a181a;
+    border: 1px solid #6e2630;
+    border-radius: 6px;
+    padding: 8px 10px;
+  }
+  .ce-box.show {
+    display: block;
+  }
+  .ce-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: #ff8b94;
+    margin-bottom: 5px;
+  }
+  .ce-pre {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: #f3c4c8;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 180px;
+    overflow: auto;
+  }
+
+  /* Test case card */
+  .tc-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .tc-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    overflow: hidden;
+  }
+  .tc-card.verdict-AC {
+    border-color: #2e6d39;
+  }
+  .tc-card.verdict-WA,
+  .tc-card.verdict-RE,
+  .tc-card.verdict-CE,
+  .tc-card.verdict-TLE {
+    border-color: #7c2430;
+  }
+
+  .tc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 7px 9px;
+    background: #242424;
+    user-select: none;
+  }
+
+  .tc-head-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .chevron {
+    width: 14px;
+    height: 14px;
+    color: var(--blue-tc);
+    transition: transform 0.15s ease;
+    flex-shrink: 0;
+  }
+  .tc-card.collapsed .chevron {
+    transform: rotate(180deg);
+  }
+
+  .tc-label {
+    color: var(--blue-tc);
+    font-size: 14px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .verdict-pill {
+    font-size: 11px;
+    font-weight: 700;
+    border-radius: 4px;
+    padding: 1px 6px;
+    letter-spacing: 0.2px;
+    white-space: nowrap;
+  }
+  .verdict-pill.AC { background: #1e562a; color: #96f2a6; }
+  .verdict-pill.WA { background: #6b1d28; color: #ffa3ad; }
+  .verdict-pill.TLE { background: #694b13; color: #ffd980; }
+  .verdict-pill.RE { background: #5a2252; color: #f6b0ec; }
+  .verdict-pill.CE { background: #6b1d28; color: #ffa3ad; }
+  .verdict-pill.DONE { background: #264866; color: #a7d8ff; }
+
+  .tc-time {
+    font-size: 11px;
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+
+  .tc-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .icon-btn {
+    border: none;
+    border-radius: 4px;
+    width: 34px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    cursor: pointer;
+    padding: 0;
+    transition: background 0.12s ease, opacity 0.12s ease;
+  }
+  .icon-btn:disabled {
+    opacity: 0.5;
+    cursor: wait;
+  }
+  .icon-btn.green { background: var(--green); }
+  .icon-btn.green:hover:not(:disabled) { background: var(--green-hover); }
+  .icon-btn.red { background: var(--red); }
+  .icon-btn.red:hover:not(:disabled) { background: var(--red-hover); }
+  .icon-btn.amber { background: var(--amber); }
+  .icon-btn.amber:hover:not(:disabled) { background: var(--amber-hover); }
+
+  .tc-body {
+    padding: 6px 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .tc-card.collapsed .tc-body {
+    display: none;
+  }
+
+  .field-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 3px;
+  }
+
+  .field-label {
+    font-size: 12.5px;
+    color: #d6d6d6;
+    font-weight: 500;
+  }
+
+  .copy-btn {
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    font-size: 11.5px;
+    cursor: pointer;
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  .copy-btn:hover {
+    color: var(--text);
+    background: #303030;
+  }
+
+  textarea.io-box {
+    width: 100%;
+    min-height: 74px;
+    background: var(--bg-input);
+    color: #e8e8e8;
+    border: 1px solid #303030;
+    border-radius: 4px;
+    padding: 7px 9px;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.45;
+    resize: vertical;
+    outline: none;
+    tab-size: 2;
+  }
+  textarea.io-box:focus {
+    border-color: var(--blue);
+  }
+  textarea.io-box.readonly {
+    color: #d5d5d5;
+    background: #121212;
+  }
+  textarea.io-box.mismatch {
+    border-color: #7c2430;
+  }
+  textarea.io-box.stderr-box {
+    min-height: 48px;
+    color: #ffb8b8;
+    background: #1c1314;
+    border-color: #4f2529;
+  }
+
+  .tc-note {
+    font-size: 11px;
+    color: #f3c4c8;
+    background: #2b1a1c;
+    border: 1px solid #5a262c;
+    border-radius: 4px;
+    padding: 4px 7px;
+    font-family: var(--mono);
+    white-space: pre-wrap;
+  }
+
+  /* Controls below testcases matching screenshot 3 */
+  .action-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .btn {
+    border: none;
+    border-radius: 5px;
+    color: #fff;
+    font-family: var(--sans);
+    font-size: 14px;
+    font-weight: 500;
+    padding: 9px 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    cursor: pointer;
+    transition: background 0.12s ease, opacity 0.12s ease;
+    text-align: center;
+    line-height: 1.2;
+  }
+  .btn:disabled {
+    opacity: 0.55;
+    cursor: wait;
+  }
+  .btn.green { background: var(--green); }
+  .btn.green:hover:not(:disabled) { background: var(--green-hover); }
+  .btn.blue { background: var(--blue); }
+  .btn.blue:hover:not(:disabled) { background: var(--blue-hover); }
+  .btn.red { background: var(--red); }
+  .btn.red:hover:not(:disabled) { background: var(--red-hover); }
+  .btn.sm {
+    font-size: 12px;
+    padding: 5px 9px;
+  }
+  .btn.subtle {
+    background: var(--bg-util);
+    border: 1px solid #3c3c3c;
+    color: #dcdcdc;
+    font-size: 12px;
+    padding: 7px 6px;
+  }
+  .btn.subtle:hover:not(:disabled) {
+    background: var(--bg-util-hover);
+  }
+
+  .checker-drawer {
+    display: none;
+    background: #1f2429;
+    border: 1px solid #2e4b64;
+    border-radius: 6px;
+    padding: 9px;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .checker-drawer.open {
+    display: flex;
+  }
+  .checker-hint {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .util-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 7px;
+  }
+
+  .util-btn {
+    background: var(--bg-util);
+    border: 1px solid #363636;
+    border-radius: 5px;
+    color: #e2e2e2;
+    font-family: var(--sans);
+    font-size: 12.5px;
+    padding: 8px 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: background 0.12s ease;
+    white-space: nowrap;
+  }
+  .util-btn:hover {
+    background: var(--bg-util-hover);
+  }
+
+  /* ONLINE_JUDGE pill matching screenshot 3 */
+  .oj-pill {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px 6px 11px;
+    border: 1px solid #444;
+    border-radius: 999px;
+    background: transparent;
+    color: #c8c8c8;
+    font-size: 13.5px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .oj-pill:hover {
+    border-color: #666;
+    color: #fff;
+  }
+  .oj-pill input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    accent-color: var(--blue);
+    margin: 0;
+    cursor: pointer;
+  }
+
+  /* Sticky bottom bar matching screenshots 1 & 3 */
+  .bottom-bar {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+    padding: 7px 10px 8px;
+    background: var(--bg-panel);
+    border-top: 1px solid #333;
+    flex-shrink: 0;
+  }
+
+  .split-run {
+    flex: 1;
+    display: flex;
+    min-width: 0;
+  }
+  .split-run .run-main {
+    flex: 1;
+    border-radius: 5px 0 0 5px;
+    border-right: 1px solid rgba(255,255,255,0.22);
+    padding: 8px 10px;
+    font-size: 14px;
+  }
+  .split-run .run-caret {
+    width: 34px;
+    border-radius: 0 5px 5px 0;
+    padding: 0;
+  }
+
+  .bottom-icon {
+    width: 38px;
+    border-radius: 5px;
+    height: auto;
+  }
+
+  .dropdown-menu {
+    display: none;
+    position: absolute;
+    left: 10px;
+    right: 98px;
+    bottom: 50px;
+    background: #252526;
+    border: 1px solid #454545;
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    overflow: hidden;
+    z-index: 50;
+  }
+  .dropdown-menu.open {
+    display: block;
+  }
+  .dropdown-item {
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: none;
+    color: var(--text);
+    padding: 9px 12px;
+    font-size: 13px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .dropdown-item:hover {
+    background: var(--blue);
+    color: #fff;
+  }
+
+  /* Empty state */
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 36px 18px;
+    gap: 12px;
+    color: var(--text-muted);
+    flex: 1;
+  }
+  .empty-state h2 {
+    margin: 0;
+    color: var(--text);
+    font-size: 16px;
+  }
+  .empty-state code {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--blue-tc);
+    background: #262626;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+
+  /* Modal */
+  .modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.65);
+    z-index: 100;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+  }
+  .modal-backdrop.open {
+    display: flex;
+  }
+  .modal {
+    width: 100%;
+    max-width: 440px;
+    max-height: 90vh;
+    overflow-y: auto;
+    background: #252526;
+    border: 1px solid #444;
+    border-radius: 8px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.6);
+  }
+  .modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .modal-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .modal-close {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 18px;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  .modal-close:hover {
+    background: #353535;
+    color: #fff;
+  }
+
+  .form-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .form-row label {
+    font-size: 11.5px;
+    color: #bdbdbd;
+    font-weight: 600;
+  }
+  .form-input, .form-select {
+    background: #141414;
+    color: var(--text);
+    border: 1px solid #3c3c3c;
+    border-radius: 4px;
+    padding: 6px 8px;
+    font-size: 12.5px;
+    font-family: var(--mono);
+    outline: none;
+  }
+  .form-select {
+    font-family: var(--sans);
+  }
+  .form-input:focus, .form-select:focus {
+    border-color: var(--blue);
+  }
+  .form-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 4px;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 62px;
+    transform: translateX(-50%) translateY(12px);
+    background: #2f2f2f;
+    color: #fff;
+    border: 1px solid #4a4a4a;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 12px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+    z-index: 200;
+    max-width: 90vw;
+    text-align: center;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+  .toast.err {
+    background: #5c1b24;
+    border-color: #a12f3f;
+  }
+  .toast.ok {
+    background: #1b4325;
+    border-color: #2ea043;
+  }
+
+  svg {
+    flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="topbar-title">CPH Judge: Results</div>
+    <div class="listener-pill" id="listenerPill" title="Listening for Competitive Companion and cph-submit">
+      <span class="dot offline" id="listenerDot"></span>
+      <span id="listenerText">Connecting...</span>
+    </div>
+  </header>
+
+  <div class="problem-switcher" id="switcherBar">
+    <select class="problem-select" id="problemSelect" aria-label="Select problem"></select>
+    <span class="save-indicator" id="saveIndicator"></span>
+  </div>
+
+  <main class="content" id="mainContent">
+    <div class="empty-state" id="emptyState">
+      <h2>Waiting for a problem...</h2>
+      <div>
+        Click <strong>Competitive Companion</strong> in your browser to send a problem here automatically.<br />
+        Listening on <code id="emptyPorts">:10045 / :27121</code>
+      </div>
+      <div style="display:flex; gap:8px; margin-top:4px;">
+        <button class="btn blue sm" id="emptyImportBtn">Import JSON</button>
+        <button class="btn subtle sm" id="emptyCreateBtn">+ Blank Problem</button>
+      </div>
+    </div>
+
+    <div id="problemView" style="display:none; flex-direction:column; gap:10px;">
+      <div class="problem-header">
+        <h1 class="problem-name" id="problemName"></h1>
+        <span class="pass-badge" id="passBadge">0 / 0 passed</span>
+      </div>
+
+      <div class="problem-meta" id="problemMeta"></div>
+
+      <div class="status-banner" id="submitBanner">
+        <div class="status-banner-row">
+          <strong id="submitBannerTitle">Queued for cph-submit</strong>
+          <button class="modal-close" id="submitBannerClose" title="Dismiss">&times;</button>
+        </div>
+        <div id="submitBannerMsg" style="color:#d0d8e0;"></div>
+        <div class="status-banner-actions">
+          <button class="btn blue sm" id="bannerOpenSubmit">Open Submit Page</button>
+          <button class="btn subtle sm" id="bannerCopyCode">Copy Code</button>
+        </div>
+      </div>
+
+      <div class="ce-box" id="ceBox">
+        <div class="ce-title" id="ceTitle">Compilation Error</div>
+        <pre class="ce-pre" id="cePre"></pre>
+      </div>
+
+      <div class="tc-list" id="tcList"></div>
+
+      <div class="action-pair">
+        <button class="btn green" id="newTcBtn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          <span>New Testcase</span>
+        </button>
+        <button class="btn blue" id="submitBtn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><path d="M12 12v6"/><path d="m9.5 14.5 2.5-2.5 2.5 2.5"/></svg>
+          <span>Submit</span>
+        </button>
+      </div>
+
+      <button class="btn blue" id="checkerToggleBtn" style="width:100%;">
+        <svg id="checkerChevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        <span>Custom Checker</span>
+      </button>
+
+      <div class="checker-drawer" id="checkerDrawer">
+        <label class="oj-pill" style="padding:4px 10px; font-size:12px;">
+          <input type="checkbox" id="checkerEnabled" />
+          <span>Enable custom checker</span>
+        </label>
+        <div class="form-row">
+          <label for="checkerCommand">Checker command</label>
+          <input class="form-input" id="checkerCommand" placeholder="python3 checker.py" />
+        </div>
+        <div class="checker-hint">
+          Invoked as <code>&lt;cmd&gt; &lt;input_file&gt; &lt;expected_file&gt; &lt;actual_file&gt;</code>. Exit code 0 = AC, non-zero = WA.
+        </div>
+        <div style="display:flex; justify-content:flex-end;">
+          <button class="btn blue sm" id="saveCheckerBtn">Save Checker</button>
+        </div>
+      </div>
+
+      <div class="util-grid">
+        <button class="util-btn" id="importBtn" title="Import problem JSON from Competitive Companion">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><path d="M12 12v6"/><path d="m9.5 14.5 2.5-2.5 2.5 2.5"/></svg>
+          <span>Import</span>
+        </button>
+        <button class="util-btn" id="openUrlBtn" title="Open problem page in browser">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>
+          <span>Problem</span>
+        </button>
+        <button class="util-btn" id="openFileBtn" title="Open solution file in Zed">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+          <span>Open</span>
+        </button>
+        <button class="util-btn" id="refreshBtn" title="Rescan workspace directory">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          <span>Refresh</span>
+        </button>
+        <button class="util-btn" id="copyPathBtn" title="Copy solution file path">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          <span>Copy Path</span>
+        </button>
+        <button class="util-btn" id="helpBtn" title="How to connect browser extensions">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+          <span>Setup</span>
+        </button>
+      </div>
+
+      <label class="oj-pill" title="Define ONLINE_JUDGE when compiling/running instead of LOCAL">
+        <input type="checkbox" id="onlineJudgeToggle" />
+        <span>Set ONLINE_JUDGE</span>
+      </label>
+    </div>
+  </main>
+
+  <footer class="bottom-bar">
+    <div class="dropdown-menu" id="runMenu">
+      <button class="dropdown-item" data-action="run-all">Run All Testcases</button>
+      <button class="dropdown-item" data-action="run-failed">Run Failed Only</button>
+      <button class="dropdown-item" data-action="save-tests">Save Testcases Now</button>
+      <button class="dropdown-item" data-action="open-editor">Open Solution in Zed</button>
+    </div>
+
+    <div class="split-run">
+      <button class="btn blue run-main" id="runAllBtn" title="Compile and run all test cases (Ctrl+Enter)">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l12 8-12 8V4z"/><path d="M18 20v-7m-2.5 2.5L18 13l2.5 2.5"/></svg>
+        <span id="runAllLabel">Run All</span>
+      </button>
+      <button class="btn blue run-caret" id="runMenuBtn" aria-label="More run options">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+    </div>
+
+    <button class="icon-btn red bottom-icon" id="deleteProblemBtn" title="Delete current problem folder">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+    </button>
+
+    <button class="icon-btn amber bottom-icon" id="settingsBtn" title="Settings">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+    </button>
+  </footer>
+</div>
+
+<!-- Settings Modal -->
+<div class="modal-backdrop" id="settingsModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title">CPH Settings</h2>
+      <button class="modal-close" data-close="settingsModal">&times;</button>
+    </div>
+
+    <div class="form-grid-2">
+      <div class="form-row">
+        <label for="setLang">Default Language</label>
+        <select class="form-select" id="setLang">
+          <option value="cpp">C++ (.cpp)</option>
+          <option value="python">Python (.py)</option>
+          <option value="rust">Rust (.rs)</option>
+          <option value="java">Java (.java)</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label for="setTimeout">Min Timeout (ms)</label>
+        <input class="form-input" id="setTimeout" type="number" min="100" step="100" />
+      </div>
+    </div>
+
+    <div class="form-grid-2">
+      <div class="form-row">
+        <label for="setCppCompiler">C++ Compiler</label>
+        <input class="form-input" id="setCppCompiler" />
+      </div>
+      <div class="form-row">
+        <label for="setCppFlags">C++ Flags</label>
+        <input class="form-input" id="setCppFlags" />
+      </div>
+    </div>
+
+    <div class="form-row">
+      <label for="setPythonCmd">Python Command</label>
+      <input class="form-input" id="setPythonCmd" />
+    </div>
+
+    <div class="form-grid-2">
+      <div class="form-row">
+        <label for="setRustCompiler">Rust Compiler</label>
+        <input class="form-input" id="setRustCompiler" />
+      </div>
+      <div class="form-row">
+        <label for="setRustFlags">Rust Flags</label>
+        <input class="form-input" id="setRustFlags" />
+      </div>
+    </div>
+
+    <div class="form-grid-2">
+      <div class="form-row">
+        <label for="setJavaCompiler">Java Compiler</label>
+        <input class="form-input" id="setJavaCompiler" />
+      </div>
+      <div class="form-row">
+        <label for="setJavaRunner">Java Runner</label>
+        <input class="form-input" id="setJavaRunner" />
+      </div>
+    </div>
+
+    <div class="form-grid-2">
+      <div class="form-row">
+        <label for="setCfCpp">CF Lang ID (C++)</label>
+        <input class="form-input" id="setCfCpp" type="number" />
+      </div>
+      <div class="form-row">
+        <label for="setCfPy">CF Lang ID (Python)</label>
+        <input class="form-input" id="setCfPy" type="number" />
+      </div>
+    </div>
+
+    <div class="form-grid-2">
+      <div class="form-row">
+        <label for="setCfRs">CF Lang ID (Rust)</label>
+        <input class="form-input" id="setCfRs" type="number" />
+      </div>
+      <div class="form-row">
+        <label for="setCfJava">CF Lang ID (Java)</label>
+        <input class="form-input" id="setCfJava" type="number" />
+      </div>
+    </div>
+
+    <div class="form-row">
+      <label for="setEditor">Editor Command (optional, defaults to zed/zeditor)</label>
+      <input class="form-input" id="setEditor" placeholder="zed" />
+    </div>
+
+    <label class="oj-pill" style="padding:4px 10px; font-size:12px;">
+      <input type="checkbox" id="setIgnoreWs" />
+      <span>Ignore trailing whitespace &amp; blank lines</span>
+    </label>
+
+    <label class="oj-pill" style="padding:4px 10px; font-size:12px;">
+      <input type="checkbox" id="setAutoOpenZed" />
+      <span>Auto-open received problems in Zed</span>
+    </label>
+
+    <div class="modal-footer">
+      <button class="btn subtle sm" data-close="settingsModal">Cancel</button>
+      <button class="btn blue sm" id="saveSettingsBtn">Save Settings</button>
+    </div>
+  </div>
+</div>
+
+<!-- Import Modal -->
+<div class="modal-backdrop" id="importModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title">Import Problem JSON</h2>
+      <button class="modal-close" data-close="importModal">&times;</button>
+    </div>
+    <div class="form-row">
+      <label for="importJson">Paste Competitive Companion JSON</label>
+      <textarea class="io-box" id="importJson" style="min-height:170px;" placeholder='{"name":"A. Example","group":"Codeforces","url":"https://codeforces.com/contest/1/problem/A","tests":[{"input":"1\n","output":"1\n"}]}'></textarea>
+    </div>
+    <div class="modal-footer">
+      <button class="btn subtle sm" data-close="importModal">Cancel</button>
+      <button class="btn blue sm" id="confirmImportBtn">Import</button>
+    </div>
+  </div>
+</div>
+
+<!-- Setup Help Modal -->
+<div class="modal-backdrop" id="helpModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title">Browser Extension Setup</h2>
+      <button class="modal-close" data-close="helpModal">&times;</button>
+    </div>
+    <div style="font-size:12.5px; color:#d0d0d0; display:flex; flex-direction:column; gap:8px;">
+      <div><strong>1. Competitive Companion (receive problems)</strong><br />
+      Already works out of the box on ports <code id="helpPorts">10045 and 27121</code>. Click the green <strong>+</strong> icon on Codeforces, AtCoder, CSES, etc.</div>
+      <div><strong>2. cph-submit (one-click submit)</strong><br />
+      Install the <em>cph-submit</em> browser extension. When you click <strong>Submit</strong> here, your latest saved code is queued at <code>http://127.0.0.1:<span id="helpMainPort">27121</span>/getSubmit</code> for the browser extension to pick up. If you don't use <em>cph-submit</em>, click <strong>Copy Code</strong> and <strong>Open Submit Page</strong> from the banner.</div>
+      <div><strong>3. Workspace Folder</strong><br />
+      <code id="helpWorkspace" style="word-break:break-all;"></code></div>
+      <div><strong>4. Shortcuts</strong><br />
+      <code>Ctrl+Enter</code> Run All &middot; <code>Ctrl+S</code> Save Testcases</div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn blue sm" data-close="helpModal">Got it</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const state = {
+    version: 0,
+    focusSeq: 0,
+    port: 27121,
+    companionPort: 10045,
+    workspaceDir: "",
+    settings: null,
+    problems: [],
+    currentId: null,
+    detail: null,
+    collapsed: {}, // key: `${id}:${index}` -> boolean
+    pendingSubmit: null,
+    dirtyTests: false,
+    saveTimer: null,
+    isRunning: false,
+    toastTimer: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function showToast(msg, kind = "") {
+    const el = $("toast");
+    el.textContent = msg;
+    el.className = "toast show" + (kind ? " " + kind : "");
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => {
+      el.classList.remove("show");
+    }, 2600);
+  }
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, {
+      headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+      ...opts,
+    });
+    const text = await res.text();
+    let data = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { error: text };
+    }
+    if (!res.ok) {
+      throw new Error(data.error || `Request failed (${res.status})`);
+    }
+    return data;
+  }
+
+  function setSaveStatus(mode, text) {
+    const el = $("saveIndicator");
+    el.className = "save-indicator" + (mode ? " " + mode : "");
+    el.textContent = text;
+  }
+
+  function setOnline(online) {
+    $("listenerDot").className = "dot " + (online ? "online" : "offline");
+    if (!online) {
+      $("listenerText").textContent = "Offline";
+      return;
+    }
+    const ports = state.companionPort && state.companionPort !== state.port
+      ? `:${state.companionPort} / :${state.port}`
+      : `:${state.port}`;
+    $("listenerText").textContent = `Listening ${ports}`;
+    $("emptyPorts").textContent = ports;
+    $("helpPorts").textContent = ports.replaceAll(":", "");
+    $("helpMainPort").textContent = String(state.port);
+    $("helpWorkspace").textContent = state.workspaceDir;
+  }
+
+  async function fetchState(initial = false) {
+    try {
+      const data = await api("/api/state");
+      const versionChanged = data.version !== state.version;
+      const focusChanged = (data.focusSeq || 0) !== state.focusSeq;
+      const prevLatest = state.problems[0]?.id;
+      const prevIds = new Set(state.problems.map((p) => p.id));
+
+      state.version = data.version;
+      state.focusSeq = data.focusSeq || 0;
+      state.port = data.port;
+      state.companionPort = data.companionPort;
+      state.workspaceDir = data.workspaceDir || "";
+      state.settings = data.settings;
+      state.problems = data.problems || [];
+      state.pendingSubmit = data.pendingSubmit || null;
+      setOnline(true);
+
+      if (versionChanged || initial) {
+        renderSwitcher();
+        renderSettingsQuick();
+        renderSubmitBanner();
+
+        // Auto-select newly received or focused problem
+        const targetFocus =
+          data.latestProblemId &&
+          !initial &&
+          (!prevIds.has(data.latestProblemId) || focusChanged)
+            ? data.latestProblemId
+            : null;
+
+        if (targetFocus) {
+          const isNew = !prevIds.has(targetFocus);
+          state.currentId = targetFocus;
+          await loadProblem(targetFocus);
+          if (isNew) showToast("New problem received!", "ok");
+        } else if (!state.currentId || !state.problems.some((p) => p.id === state.currentId)) {
+          state.currentId = data.latestProblemId || state.problems[0]?.id || null;
+          if (state.currentId) {
+            await loadProblem(state.currentId);
+          } else {
+            state.detail = null;
+            renderProblem();
+          }
+        } else if (!initial && !state.dirtyTests && prevLatest !== state.problems[0]?.id) {
+          // Keep current problem selected, just refresh switcher.
+        }
+      } else {
+        renderSubmitBanner();
+      }
+    } catch {
+      setOnline(false);
+    }
+  }
+
+  function renderSwitcher() {
+    const sel = $("problemSelect");
+    const current = state.currentId;
+    sel.innerHTML = "";
+    if (!state.problems.length) {
+      const opt = document.createElement("option");
+      opt.textContent = "No problems yet";
+      opt.value = "";
+      sel.appendChild(opt);
+      sel.disabled = true;
+      return;
+    }
+    sel.disabled = false;
+    for (const p of state.problems) {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      const status = p.runCount > 0 ? ` [${p.passed}/${p.testCount}]` : "";
+      opt.textContent = `${p.name}${status}`;
+      if (p.id === current) opt.selected = true;
+      sel.appendChild(opt);
+    }
+  }
+
+  function renderSettingsQuick() {
+    if (!state.settings) return;
+    $("onlineJudgeToggle").checked = Boolean(state.settings.onlineJudge);
+  }
+
+  function renderSubmitBanner() {
+    const banner = $("submitBanner");
+    const ps = state.pendingSubmit;
+    if (!ps || (state.detail && ps.problemId !== state.detail.id)) {
+      banner.classList.remove("show", "success");
+      return;
+    }
+    banner.classList.add("show");
+    if (ps.pickedUp) {
+      banner.classList.add("success");
+      $("submitBannerTitle").textContent = "Sent to browser extension!";
+      $("submitBannerMsg").textContent = `${ps.problemName} (langId=${ps.languageId}) was picked up by cph-submit.`;
+    } else {
+      banner.classList.remove("success");
+      $("submitBannerTitle").textContent = "Queued for cph-submit";
+      $("submitBannerMsg").textContent = `Waiting on http://127.0.0.1:${state.port}/getSubmit (langId=${ps.languageId}). Or copy code & open the submit page manually.`;
+    }
+  }
+
+  async function loadProblem(id) {
+    if (!id) {
+      state.detail = null;
+      renderProblem();
+      return;
+    }
+    try {
+      state.dirtyTests = false;
+      setSaveStatus("", "");
+      const detail = await api(`/api/problems/${encodeURIComponent(id)}`);
+      state.currentId = id;
+      state.detail = detail;
+      renderSwitcher();
+      renderProblem();
+      renderSubmitBanner();
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  }
+
+  function renderProblem() {
+    const detail = state.detail;
+    if (!detail) {
+      $("emptyState").style.display = "flex";
+      $("problemView").style.display = "none";
+      return;
+    }
+    $("emptyState").style.display = "none";
+    $("problemView").style.display = "flex";
+
+    const prob = detail.problem;
+    $("problemName").textContent = prob.name || "Untitled Problem";
+
+    const tests = prob.tests || [];
+    const results = detail.lastRun?.results || [];
+    const byIdx = new Map(results.map((r) => [r.index, r]));
+    const passed = results.filter((r) => r.verdict === "AC").length;
+    const badge = $("passBadge");
+    badge.textContent = `${passed} / ${tests.length} passed`;
+    badge.className = "pass-badge";
+    if (results.length > 0) {
+      if (passed === tests.length && tests.length > 0) badge.classList.add("all-pass");
+      else badge.classList.add("has-fail");
+    }
+
+    // Meta line
+    const meta = $("problemMeta");
+    meta.innerHTML = "";
+    const addChip = (text) => {
+      const s = document.createElement("span");
+      s.className = "chip";
+      s.textContent = text;
+      meta.appendChild(s);
+    };
+    if (prob.group) addChip(prob.group);
+    if (prob.timeLimit) addChip(`${(prob.timeLimit / 1000).toFixed(1)}s`);
+    if (prob.memoryLimit) addChip(`${prob.memoryLimit} MB`);
+    if (detail.language) addChip(detail.language.toUpperCase());
+    if (prob.url) {
+      const a = document.createElement("a");
+      a.href = prob.url;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = "Problem Page";
+      meta.appendChild(a);
+    }
+
+    // Custom checker drawer values
+    $("checkerEnabled").checked = Boolean(prob.customChecker?.enabled);
+    $("checkerCommand").value = prob.customChecker?.command || "";
+
+    // Compile error
+    const ceBox = $("ceBox");
+    if (detail.lastRun?.compileError) {
+      ceBox.classList.add("show");
+      $("ceTitle").textContent = `Compilation Error (${detail.lastRun.compileTimeMs || 0}ms)`;
+      $("cePre").textContent = detail.lastRun.compileError;
+    } else {
+      ceBox.classList.remove("show");
+    }
+
+    // Test case cards
+    const list = $("tcList");
+    list.innerHTML = "";
+    tests.forEach((tc, idx) => {
+      const r = byIdx.get(idx);
+      const card = document.createElement("section");
+      const collapseKey = `${detail.id}:${idx}`;
+      card.className = "tc-card";
+      if (state.collapsed[collapseKey]) card.classList.add("collapsed");
+      if (r) card.classList.add(`verdict-${r.verdict}`);
+
+      const head = document.createElement("div");
+      head.className = "tc-head";
+
+      const left = document.createElement("div");
+      left.className = "tc-head-left";
+      left.innerHTML = `
+        <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
+        <span class="tc-label">TC ${idx + 1}</span>
+      `;
+      if (r) {
+        const vp = document.createElement("span");
+        vp.className = `verdict-pill ${r.verdict}`;
+        vp.textContent = r.verdict;
+        left.appendChild(vp);
+
+        const tm = document.createElement("span");
+        tm.className = "tc-time";
+        tm.textContent = `${r.timeMs}ms`;
+        left.appendChild(tm);
+      }
+      left.addEventListener("click", () => {
+        state.collapsed[collapseKey] = !state.collapsed[collapseKey];
+        card.classList.toggle("collapsed");
+      });
+
+      const actions = document.createElement("div");
+      actions.className = "tc-head-actions";
+
+      const runBtn = document.createElement("button");
+      runBtn.className = "icon-btn green";
+      runBtn.title = `Run TC ${idx + 1}`;
+      runBtn.disabled = state.isRunning;
+      runBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
+      runBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        runTests({ testIndex: idx });
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.className = "icon-btn red";
+      delBtn.title = `Delete TC ${idx + 1}`;
+      delBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>`;
+      delBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        deleteTestCase(idx);
+      });
+
+      actions.appendChild(runBtn);
+      actions.appendChild(delBtn);
+      head.appendChild(left);
+      head.appendChild(actions);
+
+      const body = document.createElement("div");
+      body.className = "tc-body";
+
+      // Input
+      body.appendChild(
+        createIoField("Input:", tc.input, false, (val) => {
+          state.detail.problem.tests[idx].input = val;
+          scheduleSaveTests();
+        })
+      );
+
+      // Expected output
+      body.appendChild(
+        createIoField("Expected Output:", tc.output, false, (val) => {
+          state.detail.problem.tests[idx].output = val;
+          scheduleSaveTests();
+        })
+      );
+
+      // Actual output (when run)
+      if (r && r.verdict !== "CE") {
+        const actField = createIoField("Actual Output:", r.actualOutput || "", true, null);
+        if (r.verdict === "WA" || r.verdict === "TLE" || r.verdict === "RE") {
+          actField.querySelector("textarea").classList.add("mismatch");
+        }
+        body.appendChild(actField);
+      }
+
+      if (r && r.stderr && r.stderr.trim().length > 0) {
+        const errField = createIoField("Stderr:", r.stderr, true, null);
+        errField.querySelector("textarea").classList.add("stderr-box");
+        body.appendChild(errField);
+      }
+
+      if (r && r.message) {
+        const note = document.createElement("div");
+        note.className = "tc-note";
+        note.textContent = r.message;
+        body.appendChild(note);
+      }
+
+      card.appendChild(head);
+      card.appendChild(body);
+      list.appendChild(card);
+    });
+  }
+
+  function createIoField(label, value, readonly, onInput) {
+    const wrap = document.createElement("div");
+    const fh = document.createElement("div");
+    fh.className = "field-header";
+
+    const lbl = document.createElement("span");
+    lbl.className = "field-label";
+    lbl.textContent = label;
+
+    const cp = document.createElement("button");
+    cp.className = "copy-btn";
+    cp.textContent = "Copy";
+
+    const ta = document.createElement("textarea");
+    ta.className = "io-box" + (readonly ? " readonly" : "");
+    ta.value = value ?? "";
+    ta.spellcheck = false;
+    if (readonly) {
+      ta.readOnly = true;
+    } else if (onInput) {
+      ta.addEventListener("input", () => onInput(ta.value));
+    }
+
+    // Dynamic height capped nicely
+    const lines = Math.max(3, (ta.value.split("\n").length));
+    const px = Math.min(280, Math.max(72, lines * 19 + 18));
+    ta.style.height = `${readonly ? Math.min(180, px) : px}px`;
+
+    cp.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(ta.value);
+        cp.textContent = "Copied!";
+        setTimeout(() => (cp.textContent = "Copy"), 1100);
+      } catch {
+        showToast("Clipboard permission denied", "err");
+      }
+    });
+
+    fh.appendChild(lbl);
+    fh.appendChild(cp);
+    wrap.appendChild(fh);
+    wrap.appendChild(ta);
+    return wrap;
+  }
+
+  function scheduleSaveTests() {
+    state.dirtyTests = true;
+    setSaveStatus("saving", "Saving...");
+    clearTimeout(state.saveTimer);
+    state.saveTimer = setTimeout(() => {
+      saveTestsNow(true);
+    }, 450);
+  }
+
+  async function saveTestsNow(silent = false) {
+    if (!state.detail) return;
+    clearTimeout(state.saveTimer);
+    try {
+      const updated = await api(`/api/problems/${encodeURIComponent(state.detail.id)}/tests`, {
+        method: "PUT",
+        body: JSON.stringify({ tests: state.detail.problem.tests }),
+      });
+      state.dirtyTests = false;
+      // Preserve lastRun locally without clobbering edited textarea focus
+      updated.lastRun = state.detail.lastRun;
+      state.detail.updatedAtMs = updated.updatedAtMs;
+      setSaveStatus("saved", "Saved");
+      setTimeout(() => {
+        if (!state.dirtyTests) setSaveStatus("", "");
+      }, 1600);
+      if (!silent) showToast("Test cases saved", "ok");
+    } catch (err) {
+      setSaveStatus("", "");
+      showToast(err.message, "err");
+    }
+  }
+
+  async function addTestCase() {
+    if (!state.detail) return;
+    state.detail.problem.tests.push({ input: "", output: "" });
+    await saveTestsNow(true);
+    renderProblem();
+    // Scroll new testcase into view
+    const content = $("mainContent");
+    content.scrollTop = content.scrollHeight;
+  }
+
+  async function deleteTestCase(idx) {
+    if (!state.detail) return;
+    state.detail.problem.tests.splice(idx, 1);
+    if (state.detail.lastRun?.results) {
+      state.detail.lastRun.results = state.detail.lastRun.results
+        .filter((r) => r.index !== idx)
+        .map((r) => (r.index > idx ? { ...r, index: r.index - 1 } : r));
+    }
+    await saveTestsNow(true);
+    renderProblem();
+    showToast(`Deleted TC ${idx + 1}`);
+  }
+
+  async function runTests(opts = {}) {
+    if (!state.detail || state.isRunning) return;
+    if (state.dirtyTests) {
+      await saveTestsNow(true);
+    }
+    state.isRunning = true;
+    $("runAllBtn").disabled = true;
+    $("runAllLabel").textContent = "Running...";
+    renderProblem();
+
+    try {
+      const batch = await api(`/api/problems/${encodeURIComponent(state.detail.id)}/run`, {
+        method: "POST",
+        body: JSON.stringify(opts),
+      });
+      state.detail.lastRun = batch;
+      const summary = state.problems.find((p) => p.id === state.detail.id);
+      if (summary) {
+        summary.passed = batch.passed;
+        summary.runCount = batch.results.length;
+      }
+      renderSwitcher();
+      if (batch.compileError) {
+        showToast("Compilation Error", "err");
+      } else {
+        const allOk = batch.passed === batch.total && batch.total > 0;
+        showToast(`${batch.passed} / ${batch.total} passed`, allOk ? "ok" : "");
+      }
+    } catch (err) {
+      showToast(err.message, "err");
+    } finally {
+      state.isRunning = false;
+      $("runAllBtn").disabled = false;
+      $("runAllLabel").textContent = "Run All";
+      renderProblem();
+    }
+  }
+
+  async function submitProblem() {
+    if (!state.detail) return;
+    try {
+      const pending = await api(`/api/problems/${encodeURIComponent(state.detail.id)}/submit`, {
+        method: "POST",
+      });
+      state.pendingSubmit = pending;
+      renderSubmitBanner();
+      showToast("Queued for cph-submit!", "ok");
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  }
+
+  async function deleteProblem() {
+    if (!state.detail) return;
+    const name = state.detail.problem.name;
+    const isCph = state.detail.storageMode === "cph";
+    const prompt = isCph
+      ? `Remove "${name}" from CPH? (Your source file will be kept.)`
+      : `Delete "${name}" and its problem folder?`;
+    if (!confirm(prompt)) return;
+    try {
+      const res = await api(`/api/problems/${encodeURIComponent(state.detail.id)}`, {
+        method: "DELETE",
+      });
+      state.currentId = res.nextId || null;
+      state.detail = null;
+      await fetchState(true);
+      showToast(res.message || "Problem removed");
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  }
+
+  async function openInEditor() {
+    if (!state.detail) return;
+    try {
+      const res = await api(`/api/problems/${encodeURIComponent(state.detail.id)}/open-editor`, {
+        method: "POST",
+      });
+      showToast(`Opened in ${res.editor}`, "ok");
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  }
+
+  async function saveChecker() {
+    if (!state.detail) return;
+    try {
+      const updated = await api(`/api/problems/${encodeURIComponent(state.detail.id)}/checker`, {
+        method: "PUT",
+        body: JSON.stringify({
+          enabled: $("checkerEnabled").checked,
+          command: $("checkerCommand").value.trim(),
+        }),
+      });
+      updated.lastRun = state.detail.lastRun;
+      state.detail = updated;
+      showToast("Custom checker saved", "ok");
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  }
+
+  function openSettingsModal() {
+    const s = state.settings;
+    if (!s) return;
+    $("setLang").value = s.defaultLanguage || "cpp";
+    $("setTimeout").value = s.defaultTimeoutMs || 3000;
+    $("setCppCompiler").value = s.cppCompiler || "g++";
+    $("setCppFlags").value = s.cppFlags || "-std=c++20 -O2 -Wall";
+    $("setPythonCmd").value = s.pythonCommand || "python3";
+    $("setRustCompiler").value = s.rustCompiler || "rustc";
+    $("setRustFlags").value = s.rustFlags || "-O --edition=2021";
+    $("setJavaCompiler").value = s.javaCompiler || "javac";
+    $("setJavaRunner").value = s.javaRunner || "java";
+    $("setCfCpp").value = s.cfLanguageIds?.cpp ?? 89;
+    $("setCfPy").value = s.cfLanguageIds?.python ?? 31;
+    $("setCfRs").value = s.cfLanguageIds?.rust ?? 75;
+    $("setCfJava").value = s.cfLanguageIds?.java ?? 87;
+    $("setEditor").value = s.editorCommand || "";
+    $("setIgnoreWs").checked = s.ignoreTrailingWhitespace !== false;
+    $("setAutoOpenZed").checked = s.autoOpenInZed !== false;
+    $("settingsModal").classList.add("open");
+  }
+
+  async function saveSettings(override = {}) {
+    if (!state.settings) return;
+    const payload = {
+      ...state.settings,
+      defaultLanguage: $("setLang").value || state.settings.defaultLanguage,
+      defaultTimeoutMs: parseInt($("setTimeout").value, 10) || 3000,
+      cppCompiler: $("setCppCompiler").value.trim() || "g++",
+      cppFlags: $("setCppFlags").value.trim(),
+      pythonCommand: $("setPythonCmd").value.trim() || "python3",
+      rustCompiler: $("setRustCompiler").value.trim() || "rustc",
+      rustFlags: $("setRustFlags").value.trim(),
+      javaCompiler: $("setJavaCompiler").value.trim() || "javac",
+      javaRunner: $("setJavaRunner").value.trim() || "java",
+      cfLanguageIds: {
+        cpp: parseInt($("setCfCpp").value, 10) || 89,
+        python: parseInt($("setCfPy").value, 10) || 31,
+        rust: parseInt($("setCfRs").value, 10) || 75,
+        java: parseInt($("setCfJava").value, 10) || 87,
+      },
+      editorCommand: $("setEditor").value.trim(),
+      ignoreTrailingWhitespace: $("setIgnoreWs").checked,
+      autoOpenInZed: $("setAutoOpenZed").checked,
+      onlineJudge: $("onlineJudgeToggle").checked,
+      ...override,
+    };
+
+    try {
+      state.settings = await api("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      renderSettingsQuick();
+      return true;
+    } catch (err) {
+      showToast(err.message, "err");
+      return false;
+    }
+  }
+
+  async function importJson(jsonText) {
+    try {
+      const res = await api("/api/problems/import", {
+        method: "POST",
+        body: JSON.stringify({ json: jsonText }),
+      });
+      $("importModal").classList.remove("open");
+      $("importJson").value = "";
+      state.currentId = res.id;
+      await fetchState(false);
+      await loadProblem(res.id);
+      showToast("Problem imported!", "ok");
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  }
+
+  async function createBlankProblem() {
+    const template = JSON.stringify({
+      name: `Local Problem ${new Date().toTimeString().slice(0, 5).replace(":", "")}`,
+      group: "Local",
+      url: "",
+      memoryLimit: 256,
+      timeLimit: 2000,
+      tests: [{ input: "", output: "" }],
+    });
+    await importJson(template);
+  }
+
+  // Wire up events
+  $("problemSelect").addEventListener("change", (e) => loadProblem(e.target.value));
+  $("newTcBtn").addEventListener("click", addTestCase);
+  $("submitBtn").addEventListener("click", submitProblem);
+  $("runAllBtn").addEventListener("click", () => runTests({}));
+  $("deleteProblemBtn").addEventListener("click", deleteProblem);
+  $("settingsBtn").addEventListener("click", openSettingsModal);
+  $("saveSettingsBtn").addEventListener("click", async () => {
+    if (await saveSettings()) {
+      $("settingsModal").classList.remove("open");
+      showToast("Settings saved", "ok");
+    }
+  });
+
+  $("onlineJudgeToggle").addEventListener("change", async () => {
+    if (!state.settings) return;
+    const payload = { ...state.settings, onlineJudge: $("onlineJudgeToggle").checked };
+    try {
+      state.settings = await api("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      showToast(`ONLINE_JUDGE ${state.settings.onlineJudge ? "enabled" : "disabled"}`);
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
+  $("checkerToggleBtn").addEventListener("click", () => {
+    const open = $("checkerDrawer").classList.toggle("open");
+    $("checkerChevron").style.transform = open ? "rotate(180deg)" : "";
+  });
+  $("saveCheckerBtn").addEventListener("click", saveChecker);
+
+  $("importBtn").addEventListener("click", () => $("importModal").classList.add("open"));
+  $("emptyImportBtn").addEventListener("click", () => $("importModal").classList.add("open"));
+  $("emptyCreateBtn").addEventListener("click", createBlankProblem);
+  $("confirmImportBtn").addEventListener("click", () => importJson($("importJson").value));
+
+  $("openUrlBtn").addEventListener("click", () => {
+    if (state.detail?.problem?.url) {
+      window.open(state.detail.problem.url, "_blank", "noopener");
+    } else {
+      showToast("No problem URL set");
+    }
+  });
+  $("openFileBtn").addEventListener("click", openInEditor);
+  $("refreshBtn").addEventListener("click", async () => {
+    await api("/api/refresh", { method: "POST" });
+    await fetchState(true);
+    showToast("Workspace refreshed");
+  });
+  $("copyPathBtn").addEventListener("click", async () => {
+    if (!state.detail) return;
+    try {
+      await navigator.clipboard.writeText(state.detail.solutionFile);
+      showToast("Copied solution path", "ok");
+    } catch {
+      showToast("Clipboard permission denied", "err");
+    }
+  });
+  $("helpBtn").addEventListener("click", () => $("helpModal").classList.add("open"));
+
+  // Submit banner buttons
+  $("submitBannerClose").addEventListener("click", async () => {
+    state.pendingSubmit = null;
+    renderSubmitBanner();
+    try { await api("/api/submit/clear", { method: "POST" }); } catch {}
+  });
+  $("bannerOpenSubmit").addEventListener("click", () => {
+    const url = state.pendingSubmit?.submitUrl || state.detail?.submitUrl || state.detail?.problem?.url;
+    if (url) window.open(url, "_blank", "noopener");
+    else showToast("No submit URL available");
+  });
+  $("bannerCopyCode").addEventListener("click", async () => {
+    if (!state.pendingSubmit?.sourceCode) return;
+    try {
+      await navigator.clipboard.writeText(state.pendingSubmit.sourceCode);
+      showToast("Source code copied!", "ok");
+    } catch {
+      showToast("Clipboard permission denied", "err");
+    }
+  });
+
+  // Split Run menu dropdown
+  $("runMenuBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("runMenu").classList.toggle("open");
+  });
+  document.addEventListener("click", () => $("runMenu").classList.remove("open"));
+  $("runMenu").addEventListener("click", (e) => {
+    const btn = e.target.closest(".dropdown-item");
+    if (!btn) return;
+    const action = btn.dataset.action;
+    if (action === "run-all") runTests({});
+    else if (action === "run-failed") runTests({ onlyFailed: true });
+    else if (action === "save-tests") saveTestsNow(false);
+    else if (action === "open-editor") openInEditor();
+  });
+
+  // Close modals
+  document.querySelectorAll("[data-close]").forEach((btn) => {
+    btn.addEventListener("click", () => $(btn.dataset.close).classList.remove("open"));
+  });
+  document.querySelectorAll(".modal-backdrop").forEach((bd) => {
+    bd.addEventListener("click", (e) => {
+      if (e.target === bd) bd.classList.remove("open");
+    });
+  });
+
+  // Keyboard shortcuts
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      runTests({});
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      if (state.detail) {
+        e.preventDefault();
+        saveTestsNow(false);
+      }
+    }
+  });
+
+  // Initial load + live polling for browser extension events
+  fetchState(true);
+  setInterval(() => fetchState(false), 1200);
+})();
+</script>
+</body>
+</html>

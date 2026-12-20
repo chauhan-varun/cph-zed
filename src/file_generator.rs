@@ -70,10 +70,53 @@ if __name__ == "__main__":
     main()
 "#;
 
+/// Default Rust template for solutions
+pub const RUST_TEMPLATE: &str = r#"// Problem: {{name}}
+// Contest: {{group}}
+// URL: {{url}}
+// Time Limit: {{time_limit}}
+// Memory Limit: {{memory_limit}} MB
+
+use std::io::{self, Read};
+
+fn solve(input: &str) {
+    let mut _it = input.split_whitespace();
+    // TODO: Implement solution
+}
+
+fn main() {
+    let mut input = String::new();
+    io::stdin().read_to_string(&mut input).unwrap();
+    solve(&input);
+}
+"#;
+
+/// Default Java template for solutions
+pub const JAVA_TEMPLATE: &str = r#"// Problem: {{name}}
+// Contest: {{group}}
+// URL: {{url}}
+// Time Limit: {{time_limit}}
+// Memory Limit: {{memory_limit}} MB
+
+import java.io.*;
+import java.util.*;
+
+public class Main {
+    public static void main(String[] args) throws Exception {
+        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));
+        StringBuilder out = new StringBuilder();
+        // TODO: Implement solution
+        System.out.print(out.toString());
+    }
+}
+"#;
+
 /// Generate solution file content from template
 pub fn generate_solution(problem: &Problem, language: &str) -> String {
     let template = match language {
         "python" | "py" => PYTHON_TEMPLATE,
+        "rust" | "rs" => RUST_TEMPLATE,
+        "java" => JAVA_TEMPLATE,
         _ => CPP_TEMPLATE, // Default to C++
     };
     

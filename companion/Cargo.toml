@@ -1,0 +1,9 @@
+[package]
+name = "cph-companion"
+version = "0.1.0"
+edition = "2021"
+description = "Companion HTTP server, runner, and CPH-style web GUI for cph-zed"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

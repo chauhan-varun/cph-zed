@@ -10,9 +10,10 @@ pub struct TestCase {
 }
 
 /// Input configuration for the problem
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum InputConfig {
+    #[default]
     Stdin,
     File {
         #[serde(rename = "fileName")]
@@ -24,9 +25,10 @@ pub enum InputConfig {
 }
 
 /// Output configuration for the problem
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum OutputConfig {
+    #[default]
     Stdout,
     File {
         #[serde(rename = "fileName")]
@@ -35,31 +37,35 @@ pub enum OutputConfig {
 }
 
 /// Java-specific language configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct JavaConfig {
-    #[serde(rename = "mainClass")]
+    #[serde(rename = "mainClass", default)]
     pub main_class: String,
-    #[serde(rename = "taskClass")]
+    #[serde(rename = "taskClass", default)]
     pub task_class: String,
 }
 
 /// Language-specific configurations
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct LanguageConfig {
+    #[serde(default)]
     pub java: JavaConfig,
 }
 
 /// Batch information for contest problems
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BatchInfo {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub size: u32,
 }
 
 /// Test type enumeration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum TestType {
+    #[default]
     Single,
     MultiNumber,
 }
@@ -92,20 +98,49 @@ pub struct Problem {
     pub tests: Vec<TestCase>,
     
     /// Type of test (single or multi-number)
-    #[serde(rename = "testType")]
+    #[serde(rename = "testType", default)]
     pub test_type: TestType,
     
     /// Input configuration
+    #[serde(default)]
     pub input: InputConfig,
     
     /// Output configuration
+    #[serde(default)]
     pub output: OutputConfig,
     
     /// Language-specific configurations
+    #[serde(default)]
     pub languages: LanguageConfig,
     
     /// Batch information
+    #[serde(default)]
     pub batch: BatchInfo,
+}
+
+fn sanitize_filename(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut prev_underscore = false;
+
+    for c in input.chars() {
+        if c.is_alphanumeric() || c == '-' {
+            out.push(c);
+            prev_underscore = false;
+        } else if !prev_underscore && !out.is_empty() {
+            out.push('_');
+            prev_underscore = true;
+        }
+    }
+
+    while out.ends_with('_') {
+        out.pop();
+    }
+
+    if out.is_empty() {
+        "problem".to_string()
+    } else {
+        out
+    }
 }
 
 impl Problem {
@@ -116,40 +151,12 @@ impl Problem {
     
     /// Generate a filename-safe version of the problem name
     pub fn safe_name(&self) -> String {
-        self.name
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '_' || c == '-' {
-                    c
-                } else if c == ' ' {
-                    '_'
-                } else {
-                    '_'
-                }
-            })
-            .collect::<String>()
-            .replace("__", "_")
-            .trim_matches('_')
-            .to_string()
+        sanitize_filename(&self.name)
     }
     
     /// Generate a filename-safe version of the group name
     pub fn safe_group(&self) -> String {
-        self.group
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '_' || c == '-' {
-                    c
-                } else if c == ' ' {
-                    '_'
-                } else {
-                    '_'
-                }
-            })
-            .collect::<String>()
-            .replace("__", "_")
-            .trim_matches('_')
-            .to_string()
+        sanitize_filename(&self.group)
     }
     
     /// Get the time limit in seconds (formatted string)

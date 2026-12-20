@@ -1,6 +1,11 @@
 # Build artifacts
-/target/
+target/
 **/*.rs.bk
+
+# Local CPH runtime data
+.cph/
+.cph-settings.json
+problems/
 
 # IDE
 .idea/
