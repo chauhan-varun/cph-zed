@@ -34,7 +34,7 @@ int main() {
     cin.tie(nullptr);
 
     int t = 1;
-    // cin >> t;  // Uncomment for multiple test cases
+    cin >> t;  // Comment out for single-test problems
     while (t--) {
         solve();
     }
@@ -191,7 +191,7 @@ fn load_zed_cpp_snippet(problem: &Problem) -> Option<(String, Option<(usize, usi
 
 fn parse_zed_snippet_json(
     raw: &str,
-    problem: &Problem,
+    _problem: &Problem,
 ) -> Option<(String, Option<(usize, usize)>)> {
     let val: serde_json::Value = serde_json::from_str(raw).ok()?;
     let obj = val.as_object()?;
@@ -211,14 +211,6 @@ fn parse_zed_snippet_json(
             let col = line[..pos].chars().count() + 1;
             cursor = Some((idx + 1, col));
             line.replace_range(pos..pos + 2, "");
-        }
-
-        // Adapt `cin >> t;` automatically when Competitive Companion reports a single-test problem.
-        if matches!(problem.test_type, crate::model::TestType::Single)
-            && line.trim_start().starts_with("cin >> t;")
-        {
-            let indent = &line[..line.len() - line.trim_start().len()];
-            line = format!("{indent}// cin >> t;  // single-test problem");
         }
 
         lines.push(line);
@@ -962,7 +954,8 @@ mod tests {
         };
         let (code, cursor) = parse_zed_snippet_json(snippet, &p).unwrap();
         assert!(!code.contains("$0"));
-        assert!(code.contains("// cin >> t;"));
+        assert!(code.contains("cin >> t;"));
+        assert!(!code.contains("// cin >> t;"));
         assert_eq!(cursor, Some((3, 3)));
     }
 

@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 const UI_HTML: &str = include_str!("ui.html");
 
@@ -134,10 +135,17 @@ struct FocusFileBody {
 }
 
 fn main() {
-    let (config, cli_lang, focus_file) = parse_args();
+    let (config, cli_lang, focus_file, gui_only) = parse_args();
     if let Some(target) = focus_file {
         if let Err(e) = send_focus_request(&config.host, config.port, &target) {
             eprintln!("cph-companion --focus: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if gui_only {
+        if let Err(e) = launch_gui_detached(&config, cli_lang.as_deref()) {
+            eprintln!("cph-companion --gui: {e}");
             std::process::exit(1);
         }
         return;
@@ -840,32 +848,82 @@ fn handle_put_settings(req: &HttpRequest, state: &Arc<Mutex<AppState>>) -> HttpR
     HttpResponse::json(200, &new_settings)
 }
 
+fn configure_detached(cmd: &mut Command) -> &mut Command {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    cmd
+}
+
+fn is_server_reachable(host: &str, port: u16) -> bool {
+    let addr = format!("{host}:{port}");
+    match addr.parse() {
+        Ok(sock) => TcpStream::connect_timeout(&sock, Duration::from_millis(200)).is_ok(),
+        Err(_) => TcpStream::connect(&addr).is_ok(),
+    }
+}
+
+fn launch_gui_detached(config: &Config, cli_lang: Option<&str>) -> Result<(), String> {
+    if !is_server_reachable(&config.host, config.port) {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("Could not determine cph-companion executable path: {e}"))?;
+        let mut cmd = Command::new(exe);
+        cmd.arg("--host")
+            .arg(&config.host)
+            .arg("--port")
+            .arg(config.port.to_string())
+            .arg("--companion-port")
+            .arg(config.companion_port.to_string())
+            .arg("--dir")
+            .arg(&config.dir)
+            .arg("--layout")
+            .arg(match config.layout {
+                StorageLayout::DotCph => "cph",
+                StorageLayout::Folder => "folder",
+            });
+        if let Some(lang) = cli_lang {
+            cmd.arg("--language").arg(lang);
+        }
+        configure_detached(&mut cmd)
+            .spawn()
+            .map_err(|e| format!("Failed to start detached cph-companion server: {e}"))?;
+
+        for _ in 0..60 {
+            if is_server_reachable(&config.host, config.port) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    let url = format!("http://{}:{}", config.host, config.port);
+    open_gui_window(&url);
+    Ok(())
+}
+
 pub(crate) fn open_gui_window(url: &str) {
     // Prefer a slim standalone app window when Chromium/Chrome is available.
-    // Silence stdin/stdout/stderr so Chromium zygote noise never pollutes Zed's terminal.
+    // Detach and silence stdio so the window survives terminal exit and never pollutes Zed's terminal.
     let app_arg = format!("--app={url}");
     let size_arg = "--window-size=400,820";
     for browser in ["google-chrome", "chromium", "chromium-browser", "brave"] {
-        if Command::new(browser)
-            .args([&app_arg, size_arg])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .is_ok()
-        {
+        let mut cmd = Command::new(browser);
+        cmd.arg(&app_arg).arg(size_arg);
+        if configure_detached(&mut cmd).spawn().is_ok() {
             return;
         }
     }
-    let _ = Command::new("xdg-open")
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    let mut cmd = Command::new("xdg-open");
+    cmd.arg(url);
+    let _ = configure_detached(&mut cmd).spawn();
 }
 
-fn parse_args() -> (Config, Option<String>, Option<String>) {
+fn parse_args() -> (Config, Option<String>, Option<String>, bool) {
     let mut host = "127.0.0.1".to_string();
     let mut port: u16 = 27121;
     let mut companion_port: u16 = 10045;
@@ -873,6 +931,7 @@ fn parse_args() -> (Config, Option<String>, Option<String>) {
     let mut layout = StorageLayout::DotCph;
     let mut open_browser = false;
     let mut tui = false;
+    let mut gui_only = false;
     let mut cli_lang: Option<String> = None;
     let mut focus_file: Option<String> = None;
 
@@ -920,6 +979,9 @@ fn parse_args() -> (Config, Option<String>, Option<String>) {
             "--tui" => {
                 tui = true;
             }
+            "--gui" => {
+                gui_only = true;
+            }
             "--open" => {
                 open_browser = true;
             }
@@ -929,6 +991,7 @@ fn parse_args() -> (Config, Option<String>, Option<String>) {
                      USAGE:\n  cph-companion [OPTIONS]\n\n\
                      OPTIONS:\n\
                        -t, --tui                    Run interactive TUI inside Zed's sidebar terminal\n\
+                           --gui                    Open the web GUI popup window in detached mode (starts server detached if needed)\n\
                            --focus <FILE>           Tell running cph-companion to show testcases for FILE\n\
                        -p, --port <PORT>            GUI, API, cph-submit & companion port [default: 27121]\n\
                            --companion-port <PORT>  Extra Competitive Companion port (0 to disable) [default: 10045]\n\
@@ -962,5 +1025,6 @@ fn parse_args() -> (Config, Option<String>, Option<String>) {
         },
         cli_lang,
         focus_file,
+        gui_only,
     )
 }

@@ -31,7 +31,7 @@ int main() {
     cin.tie(nullptr);
     
     int t = 1;
-    // cin >> t;  // Uncomment for multiple test cases
+    cin >> t;  // Comment out for single-test problems
     while (t--) {
         solve();
     }
