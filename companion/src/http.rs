@@ -213,7 +213,7 @@ pub fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> Result<(),
          Content-Length: {}\r\n\
          Access-Control-Allow-Origin: *\r\n\
          Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n\
-         Access-Control-Allow-Headers: Content-Type, Authorization\r\n\
+         Access-Control-Allow-Headers: Content-Type, Authorization, cph-submit\r\n\
          Access-Control-Allow-Private-Network: true\r\n\
          Cache-Control: no-store\r\n\
          Connection: close\r\n\r\n",

@@ -46,6 +46,7 @@ struct HitBox {
 enum EditField {
     Input,
     Expected,
+    Actual,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -74,6 +75,11 @@ enum Mode {
         cursor: usize,
         scroll_y: usize,
         filtering: bool,
+    },
+    Diff {
+        tc_idx: usize,
+        scroll_y: usize,
+        pending: Option<char>,
     },
     Help,
     ConfirmDeleteProblem,
@@ -781,6 +787,20 @@ impl TuiApp {
             match field {
                 EditField::Input => tc.input.clone(),
                 EditField::Expected => tc.output.clone(),
+                EditField::Actual => st
+                    .last_runs
+                    .get(&id)
+                    .and_then(|lr| lr.results.iter().find(|r| r.index == tc_idx))
+                    .map(|r| {
+                        if !r.stderr.trim().is_empty() && r.actual_output.trim().is_empty() {
+                            r.stderr.clone()
+                        } else if !r.stderr.trim().is_empty() {
+                            format!("{}\n\n--- STDERR ---\n{}", r.actual_output, r.stderr)
+                        } else {
+                            r.actual_output.clone()
+                        }
+                    })
+                    .unwrap_or_default(),
             }
         };
         let mut lines: Vec<String> = text
@@ -791,6 +811,11 @@ impl TuiApp {
         if lines.is_empty() {
             lines.push(String::new());
         }
+        let default_msg = if field == EditField::Actual {
+            "Read-only · hjkl/gg/G: scroll · q/Esc: back".to_string()
+        } else {
+            "i: INSERT · :wq/Ctrl+S: save · q/:q: back".to_string()
+        };
         self.mode = Mode::Edit {
             tc_idx,
             field,
@@ -801,11 +826,14 @@ impl TuiApp {
             vim: initial_vim,
             pending: None,
             last_j_at: None,
-            msg: "Esc: NORMAL · jj: NORMAL · :wq/Ctrl+S: save".to_string(),
+            msg: default_msg,
         };
     }
 
     fn save_edit_text(&mut self, tc_idx: usize, field: EditField, new_text: String) {
+        if field == EditField::Actual {
+            return;
+        }
         let Some(id) = self.current_id.clone() else {
             return;
         };
@@ -818,6 +846,7 @@ impl TuiApp {
             match field {
                 EditField::Input => tc.input = new_text,
                 EditField::Expected => tc.output = new_text,
+                EditField::Actual => {}
             }
         }
         match update_tests(sp, tests) {
@@ -863,6 +892,220 @@ impl TuiApp {
         }
     }
 
+    fn open_diff(&mut self, tc_idx: usize) {
+        self.mode = Mode::Diff {
+            tc_idx,
+            scroll_y: 0,
+            pending: None,
+        };
+    }
+
+    fn diff_data(&self, tc_idx: usize) -> (String, String, Option<Verdict>, Option<u64>) {
+        let st = self.state.lock().unwrap();
+        let Some(id) = self.current_id.as_ref() else {
+            return (String::new(), String::new(), None, None);
+        };
+        let expected = st
+            .problems
+            .get(id)
+            .and_then(|sp| sp.problem.tests.get(tc_idx))
+            .map(|tc| tc.output.clone())
+            .unwrap_or_default();
+        let res = st
+            .last_runs
+            .get(id)
+            .and_then(|lr| lr.results.iter().find(|r| r.index == tc_idx));
+        let (actual, verdict, time_ms) = match res {
+            Some(r) => (r.actual_output.clone(), Some(r.verdict.clone()), Some(r.time_ms)),
+            None => (String::new(), None, None),
+        };
+        (expected, actual, verdict, time_ms)
+    }
+
+    fn handle_diff_event(&mut self, ev: KeyEvent) {
+        let (tc_idx, mut scroll_y, pending) = match &self.mode {
+            Mode::Diff {
+                tc_idx,
+                scroll_y,
+                pending,
+            } => (*tc_idx, *scroll_y, *pending),
+            _ => return,
+        };
+        let (expected, actual, _, _) = self.diff_data(tc_idx);
+        let rows = build_diff_rows(&expected, &actual);
+        let view_h = self.rows.saturating_sub(6).max(1);
+        let max_scroll = rows.len().saturating_sub(view_h);
+        let mut next_pending = None;
+
+        if let Some(p) = pending {
+            match (p, &ev) {
+                ('g', KeyEvent::Char('g')) => scroll_y = 0,
+                (']', KeyEvent::Char('c')) => {
+                    if let Some(pos) = rows
+                        .iter()
+                        .enumerate()
+                        .position(|(i, r)| i > scroll_y && r.is_diff)
+                    {
+                        scroll_y = pos.min(max_scroll);
+                    }
+                }
+                ('[', KeyEvent::Char('c')) => {
+                    if let Some(pos) = rows
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find(|(i, r)| *i < scroll_y && r.is_diff)
+                        .map(|(i, _)| i)
+                    {
+                        scroll_y = pos;
+                    }
+                }
+                _ => {}
+            }
+            self.mode = Mode::Diff {
+                tc_idx,
+                scroll_y,
+                pending: None,
+            };
+            return;
+        }
+
+        match ev {
+            KeyEvent::Esc | KeyEvent::Char('q') | KeyEvent::Enter | KeyEvent::Char('=') => {
+                self.mode = Mode::Main;
+                return;
+            }
+            KeyEvent::Char('j') | KeyEvent::Down | KeyEvent::WheelDown => {
+                scroll_y = (scroll_y + 1).min(max_scroll);
+            }
+            KeyEvent::Char('k') | KeyEvent::Up | KeyEvent::WheelUp => {
+                scroll_y = scroll_y.saturating_sub(1);
+            }
+            KeyEvent::Ctrl('d') => {
+                scroll_y = (scroll_y + (view_h / 2).max(1)).min(max_scroll);
+            }
+            KeyEvent::Ctrl('u') => {
+                scroll_y = scroll_y.saturating_sub((view_h / 2).max(1));
+            }
+            KeyEvent::Char('G') => {
+                scroll_y = max_scroll;
+            }
+            KeyEvent::Char('g') => next_pending = Some('g'),
+            KeyEvent::Char(']') => next_pending = Some(']'),
+            KeyEvent::Char('[') => next_pending = Some('['),
+            _ => {}
+        }
+
+        self.mode = Mode::Diff {
+            tc_idx,
+            scroll_y,
+            pending: next_pending,
+        };
+    }
+
+    fn render_diff(
+        &mut self,
+        out: &mut String,
+        hdr_title: &str,
+        hdr_score: &str,
+        hdr_score_fg: &str,
+        tc_idx: usize,
+        scroll_y: usize,
+    ) {
+        let w = self.cols;
+        let h = self.rows;
+        render_header_bar(out, w, hdr_title, hdr_score, hdr_score_fg);
+        render_divider(out, 2, w);
+
+        let (expected, actual, verdict, time_ms) = self.diff_data(tc_idx);
+        let rows = build_diff_rows(&expected, &actual);
+        let diff_count = rows.iter().filter(|r| r.is_diff).count();
+
+        let (v_txt, v_fg) = match verdict {
+            Some(Verdict::Ac) => ("AC", FG_GREEN),
+            Some(Verdict::Wa) => ("WA", FG_RED),
+            Some(Verdict::Tle) => ("TLE", FG_AMBER),
+            Some(Verdict::Re) => ("RE", FG_RED),
+            Some(Verdict::Ce) => ("CE", FG_RED),
+            Some(Verdict::Done) => ("OK", FG_BLUE),
+            None => ("UNRUN", FG_MUTED),
+        };
+        let dur = time_ms.map(|ms| format!("  {ms} ms")).unwrap_or_default();
+        let right_stat = if verdict.is_none() {
+            "not run yet".to_string()
+        } else if diff_count == 0 {
+            "identical".to_string()
+        } else {
+            format!("{diff_count} diff{}", if diff_count == 1 { "" } else { "s" })
+        };
+        let left_lbl = format!("Diff · TC {:02}  ", tc_idx + 1);
+        let left_vis = left_lbl.chars().count() + v_txt.chars().count() + dur.chars().count() + 2;
+        let gap = w.saturating_sub(left_vis + right_stat.chars().count() + 2);
+        let stat_fg = if diff_count == 0 && verdict.is_some() {
+            FG_GREEN
+        } else if diff_count > 0 {
+            FG_RED
+        } else {
+            FG_MUTED
+        };
+        out.push_str(&format!(
+            "\x1b[3;1H{BG_ACTIVE}  {FG_TEXT}\x1b[1m{left_lbl}\x1b[22m{v_fg}\x1b[1m{v_txt}\x1b[22m{FG_MUTED}{dur}{}{stat_fg}{right_stat}  \x1b[0m",
+            " ".repeat(gap)
+        ));
+        render_divider(out, 4, w);
+
+        let div_row = h.saturating_sub(1);
+        let body_start = 5usize;
+        let view_h = div_row.saturating_sub(body_start);
+        let inner_w = w.saturating_sub(7).max(6);
+
+        for i in 0..view_h {
+            let sr = body_start + i;
+            out.push_str(&format!("\x1b[{sr};1H"));
+            if let Some(row) = rows.get(scroll_y + i) {
+                let shown = truncate_str(&row.text, inner_w);
+                let line_no = row
+                    .line_no
+                    .map(|n| format!("{n:>2}"))
+                    .unwrap_or_else(|| "  ".to_string());
+                match row.kind {
+                    DiffKind::Same => {
+                        out.push_str(&format!(
+                            "{BG_BASE} {FG_SUBTLE} {line_no}  {FG_MUTED}{}\x1b[0m",
+                            pad_visible(&shown, shown.chars().count(), inner_w + 1)
+                        ));
+                    }
+                    DiffKind::Expected => {
+                        out.push_str(&format!(
+                            "{BG_DIFF_EXP} {FG_GREEN}-{line_no}  {}\x1b[0m",
+                            pad_visible(&shown, shown.chars().count(), inner_w + 1)
+                        ));
+                    }
+                    DiffKind::Actual => {
+                        out.push_str(&format!(
+                            "{BG_RED_PILL} {FG_RED}+{line_no}  {}\x1b[0m",
+                            pad_visible(&shown, shown.chars().count(), inner_w + 1)
+                        ));
+                    }
+                }
+            } else {
+                out.push_str(&full_base_line(w));
+            }
+        }
+
+        render_divider(out, div_row, w);
+        render_statusline(
+            out,
+            h,
+            w,
+            "DIFF",
+            BG_MODE_NORMAL,
+            FG_BLUE,
+            "]c/[c:Diff  j/k:Scroll  q:Back",
+            &format!("TC {:02} / DIFF", tc_idx + 1),
+        );
+    }
+
     fn filtered_problems(&self, query: &str) -> Vec<(String, String, usize, usize)> {
         let q = query.trim().to_ascii_lowercase();
         let st = self.state.lock().unwrap();
@@ -885,6 +1128,7 @@ impl TuiApp {
             Mode::Main => self.handle_main_event(ev),
             Mode::Edit { .. } => self.handle_edit_event(ev),
             Mode::Picker { .. } => self.handle_picker_event(ev),
+            Mode::Diff { .. } => self.handle_diff_event(ev),
             Mode::Help => match ev {
                 KeyEvent::Esc | KeyEvent::Char('q') | KeyEvent::Char('?') | KeyEvent::Enter => {
                     self.mode = Mode::Main;
@@ -917,6 +1161,12 @@ impl TuiApp {
         // Handle two-key Vim chords first: gg, za, zM, zR, dd, gf
         if let Some(prefix) = self.main_pending.take() {
             match (prefix, &ev) {
+                ('g', KeyEvent::Char('d')) => {
+                    if test_count > 0 {
+                        self.open_diff(self.selected_tc);
+                    }
+                    return;
+                }
                 ('g', KeyEvent::Char('g')) => {
                     self.select_tc(0);
                     return;
@@ -1070,7 +1320,12 @@ impl TuiApp {
                     self.trigger_run(Some(self.selected_tc));
                 }
             }
-            KeyEvent::Char('n') | KeyEvent::Char('a') => self.add_testcase(),
+            KeyEvent::Char('n') => self.add_testcase(),
+            KeyEvent::Char('a') => {
+                if test_count > 0 {
+                    self.open_editor(self.selected_tc, EditField::Actual, VimMode::Normal);
+                }
+            }
             KeyEvent::Char('s') => self.trigger_submit(),
             KeyEvent::Char('o') => self.toggle_oj(),
             KeyEvent::Char('v') | KeyEvent::Char('f') => self.open_in_zed(),
@@ -1090,22 +1345,12 @@ impl TuiApp {
                     filtering: true,
                 };
             }
-            KeyEvent::Char('i') => {
-                if test_count > 0 {
-                    self.open_editor(self.selected_tc, EditField::Input, VimMode::Insert);
-                }
-            }
-            KeyEvent::Char('I') => {
+            KeyEvent::Char('i') | KeyEvent::Char('I') => {
                 if test_count > 0 {
                     self.open_editor(self.selected_tc, EditField::Input, VimMode::Normal);
                 }
             }
-            KeyEvent::Char('e') => {
-                if test_count > 0 {
-                    self.open_editor(self.selected_tc, EditField::Expected, VimMode::Insert);
-                }
-            }
-            KeyEvent::Char('E') => {
+            KeyEvent::Char('e') | KeyEvent::Char('E') => {
                 if test_count > 0 {
                     self.open_editor(self.selected_tc, EditField::Expected, VimMode::Normal);
                 }
@@ -1118,6 +1363,11 @@ impl TuiApp {
             KeyEvent::Char('D') => {
                 if self.current_id.is_some() {
                     self.mode = Mode::ConfirmDeleteProblem;
+                }
+            }
+            KeyEvent::Char('=') => {
+                if test_count > 0 {
+                    self.open_diff(self.selected_tc);
                 }
             }
             KeyEvent::Char(c) if ('1'..='9').contains(&c) => {
@@ -1166,11 +1416,11 @@ impl TuiApp {
                         }
                         HitAction::EditInput(i) => {
                             self.select_tc(i);
-                            self.open_editor(i, EditField::Input, VimMode::Insert);
+                            self.open_editor(i, EditField::Input, VimMode::Normal);
                         }
                         HitAction::EditExpected(i) => {
                             self.select_tc(i);
-                            self.open_editor(i, EditField::Expected, VimMode::Insert);
+                            self.open_editor(i, EditField::Expected, VimMode::Normal);
                         }
                         HitAction::SelectTc(i) => self.select_tc(i),
                     }
@@ -1445,39 +1695,63 @@ impl TuiApp {
                                     }
                                 }
                                 KeyEvent::Char('i') => {
-                                    *vim = VimMode::Insert;
-                                    *msg = "INSERT".to_string();
+                                    if *field == EditField::Actual {
+                                        *msg = "Read-only (ACTUAL)".to_string();
+                                    } else {
+                                        *vim = VimMode::Insert;
+                                        *msg = "INSERT".to_string();
+                                    }
                                 }
                                 KeyEvent::Char('a') => {
-                                    let len = lines[*row].chars().count();
-                                    if *col < len {
-                                        *col += 1;
+                                    if *field == EditField::Actual {
+                                        *msg = "Read-only (ACTUAL)".to_string();
+                                    } else {
+                                        let len = lines[*row].chars().count();
+                                        if *col < len {
+                                            *col += 1;
+                                        }
+                                        *vim = VimMode::Insert;
+                                        *msg = "INSERT".to_string();
                                     }
-                                    *vim = VimMode::Insert;
-                                    *msg = "INSERT".to_string();
                                 }
                                 KeyEvent::Char('I') => {
-                                    *col = 0;
-                                    *vim = VimMode::Insert;
-                                    *msg = "INSERT".to_string();
+                                    if *field == EditField::Actual {
+                                        *msg = "Read-only (ACTUAL)".to_string();
+                                    } else {
+                                        *col = 0;
+                                        *vim = VimMode::Insert;
+                                        *msg = "INSERT".to_string();
+                                    }
                                 }
                                 KeyEvent::Char('A') => {
-                                    *col = lines[*row].chars().count();
-                                    *vim = VimMode::Insert;
-                                    *msg = "INSERT".to_string();
+                                    if *field == EditField::Actual {
+                                        *msg = "Read-only (ACTUAL)".to_string();
+                                    } else {
+                                        *col = lines[*row].chars().count();
+                                        *vim = VimMode::Insert;
+                                        *msg = "INSERT".to_string();
+                                    }
                                 }
                                 KeyEvent::Char('o') => {
-                                    *row += 1;
-                                    lines.insert(*row, String::new());
-                                    *col = 0;
-                                    *vim = VimMode::Insert;
-                                    *msg = "INSERT".to_string();
+                                    if *field == EditField::Actual {
+                                        *msg = "Read-only (ACTUAL)".to_string();
+                                    } else {
+                                        *row += 1;
+                                        lines.insert(*row, String::new());
+                                        *col = 0;
+                                        *vim = VimMode::Insert;
+                                        *msg = "INSERT".to_string();
+                                    }
                                 }
                                 KeyEvent::Char('O') => {
-                                    lines.insert(*row, String::new());
-                                    *col = 0;
-                                    *vim = VimMode::Insert;
-                                    *msg = "INSERT".to_string();
+                                    if *field == EditField::Actual {
+                                        *msg = "Read-only (ACTUAL)".to_string();
+                                    } else {
+                                        lines.insert(*row, String::new());
+                                        *col = 0;
+                                        *vim = VimMode::Insert;
+                                        *msg = "INSERT".to_string();
+                                    }
                                 }
                                 KeyEvent::Char(':') => {
                                     *vim = VimMode::Command(String::new());
@@ -1618,8 +1892,34 @@ impl TuiApp {
 
     fn render(&mut self) {
         self.hits.clear();
-        let mut out = String::with_capacity(8192);
+        let mut out = String::with_capacity(12288);
         out.push_str("\x1b[H\x1b[?25l");
+
+        let (hdr_title, hdr_score, hdr_score_fg, total_tcs) = {
+            let st = self.state.lock().unwrap();
+            let sp = self
+                .current_id
+                .as_ref()
+                .and_then(|id| st.problems.get(id));
+            let lr = self
+                .current_id
+                .as_ref()
+                .and_then(|id| st.last_runs.get(id));
+            if let Some(sp) = sp {
+                let passed = lr.map(|b| b.passed).unwrap_or(0);
+                let total = sp.problem.tests.len();
+                let fg = if lr.is_none() {
+                    FG_MUTED
+                } else if passed == total && total > 0 {
+                    FG_GREEN
+                } else {
+                    FG_RED
+                };
+                (sp.problem.name.clone(), format!("{passed}/{total}"), fg, total)
+            } else {
+                ("CPH Judge".to_string(), "0/0".to_string(), FG_MUTED, 0)
+            }
+        };
 
         match &self.mode {
             Mode::Main => self.render_main(&mut out),
@@ -1638,6 +1938,9 @@ impl TuiApp {
                     self.cols,
                     self.rows,
                     &mut out,
+                    &hdr_title,
+                    &hdr_score,
+                    hdr_score_fg,
                     *tc_idx,
                     *field,
                     lines,
@@ -1656,8 +1959,20 @@ impl TuiApp {
             } => {
                 self.render_picker(&mut out, query.clone(), *cursor, *scroll_y, *filtering);
             }
+            Mode::Diff {
+                tc_idx, scroll_y, ..
+            } => {
+                self.render_diff(
+                    &mut out,
+                    &hdr_title,
+                    &hdr_score,
+                    hdr_score_fg,
+                    *tc_idx,
+                    *scroll_y,
+                );
+            }
             Mode::Help => {
-                render_help(self.cols, self.rows, &mut out);
+                render_help(self.cols, self.rows, &mut out, &hdr_title, &hdr_score, hdr_score_fg);
             }
             Mode::ConfirmDeleteProblem => {
                 self.render_main(&mut out);
@@ -1676,14 +1991,15 @@ impl TuiApp {
                         })
                         .unwrap_or_else(|| "Delete problem?".to_string())
                 };
-                let bar = truncate_str(&format!("{name} [y/N]"), self.cols);
+                let bar = truncate_str(&format!(" {name} [y/N]"), self.cols);
                 out.push_str(&format!(
-                    "\x1b[{};1H\x1b[48;5;124m\x1b[97;1m{}\x1b[0m",
+                    "\x1b[{};1H{BG_RED_PILL}{FG_RED}\x1b[1m{}\x1b[0m",
                     self.rows,
                     pad_visible(&bar, bar.chars().count(), self.cols)
                 ));
             }
         }
+        let _ = total_tcs;
 
         let mut stdout = io::stdout();
         let _ = stdout.write_all(out.as_bytes());
@@ -1693,9 +2009,8 @@ impl TuiApp {
     fn render_main(&mut self, out: &mut String) {
         let w = self.cols;
         let h = self.rows;
-        let mut r = 1usize;
 
-        let (port, cport, oj, pending_picked, sp, last_run, total_problems) = {
+        let (port, cport, pending_picked, sp, last_run) = {
             let st = self.state.lock().unwrap();
             let sp = self
                 .current_id
@@ -1712,178 +2027,93 @@ impl TuiApp {
             (
                 st.config.port,
                 st.config.companion_port,
-                st.settings.online_judge,
                 picked,
                 sp,
                 lr,
-                st.problems.len(),
             )
         };
 
-        // Row 1: Header bar
-        let port_str = if cport != 0 && cport != port {
-            format!(":{cport}")
-        } else {
-            format!(":{port}")
-        };
-        let title = " CPH Judge";
-        let right = format!("● {port_str} ");
-        let gap = w.saturating_sub(title.chars().count() + right.chars().count());
-        out.push_str(&format!(
-            "\x1b[{r};1H\x1b[48;5;235m\x1b[97;1m{title}\x1b[0;48;5;235m{}\x1b[38;5;77m{right}\x1b[0m",
-            " ".repeat(gap)
-        ));
-        r += 1;
-
-        // Problem row
-        if let Some(ref sp) = sp {
+        // Row 1: Header (Figma: PANEL bg, bold title left, bold score right)
+        let (title, score_txt, score_fg) = if let Some(ref sp) = sp {
             let passed = last_run.as_ref().map(|b| b.passed).unwrap_or(0);
             let total = sp.problem.tests.len();
-            let badge = format!(" {passed}/{total} ");
-            let badge_bg = if last_run.is_none() {
-                "\x1b[48;5;239m\x1b[38;5;252m"
+            let fg = if last_run.is_none() {
+                FG_MUTED
             } else if passed == total && total > 0 {
-                "\x1b[48;5;28m\x1b[97;1m"
+                FG_GREEN
             } else {
-                "\x1b[48;5;124m\x1b[97;1m"
+                FG_RED
             };
-            let max_name = w.saturating_sub(badge.chars().count() + 2);
-            let name = truncate_str(&sp.problem.name, max_name);
-            let pad = w.saturating_sub(name.chars().count() + badge.chars().count() + 1);
-            out.push_str(&format!(
-                "\x1b[{r};1H\x1b[48;5;234m\x1b[97;1m {name}\x1b[0;48;5;234m{}{badge_bg}{badge}\x1b[0m",
-                " ".repeat(pad)
-            ));
-            r += 1;
+            (sp.problem.name.as_str(), format!("{passed}/{total}"), fg)
         } else {
-            let msg = format!(" No problems yet ({total_problems})");
-            let t = truncate_str(&msg, w);
-            out.push_str(&format!(
-                "\x1b[{r};1H\x1b[48;5;234m\x1b[38;5;246m{}\x1b[0m",
-                pad_visible(&t, t.chars().count(), w)
-            ));
-            r += 1;
-        }
+            ("CPH Judge", format!(":{port}"), FG_MUTED)
+        };
+        render_header_bar(out, w, title, &score_txt, score_fg);
 
-        // Action buttons (wrap cleanly on narrow sidebars)
-        let run_lbl = if self.running { " ... " } else { " r:Run " };
-        let oj_lbl = if oj { " o:OJ✓ " } else { " o:OJ " };
-        let buttons: Vec<(&str, &str, HitAction)> = vec![
-            (run_lbl, "\x1b[48;5;32m\x1b[97;1m", HitAction::RunAll),
-            (" n:+TC ", "\x1b[48;5;70m\x1b[97;1m", HitAction::NewTest),
-            (" s:Sub ", "\x1b[48;5;31m\x1b[97;1m", HitAction::Submit),
-            (
-                oj_lbl,
-                if oj {
-                    "\x1b[48;5;136m\x1b[97;1m"
-                } else {
-                    "\x1b[48;5;238m\x1b[38;5;250m"
-                },
-                HitAction::ToggleOj,
-            ),
-            (" p:List ", "\x1b[48;5;238m\x1b[38;5;252m", HitAction::OpenPicker),
-            (" v:Zed ", "\x1b[48;5;238m\x1b[38;5;252m", HitAction::OpenZed),
-            (" w:Web ", "\x1b[48;5;238m\x1b[38;5;252m", HitAction::OpenWeb),
-            (" ?:Key ", "\x1b[48;5;238m\x1b[38;5;252m", HitAction::OpenHelp),
-        ];
+        // Row 2: Divider
+        render_divider(out, 2, w);
 
-        let mut x = 1usize;
-        let mut line_buf = String::from("\x1b[48;5;234m");
-        let mut any_on_row = false;
-        for (lbl, style, act) in buttons {
-            let len = lbl.chars().count();
-            if any_on_row && x + len > w {
-                let rem = w.saturating_sub(x - 1);
-                out.push_str(&format!(
-                    "\x1b[{r};1H{line_buf}\x1b[48;5;234m{}\x1b[0m",
-                    " ".repeat(rem)
-                ));
-                r += 1;
-                x = 1;
-                line_buf = String::from("\x1b[48;5;234m");
-                any_on_row = false;
-            }
-            if x + len <= w + 1 {
-                self.hits.push(HitBox {
-                    row: r,
-                    x1: x,
-                    x2: x + len - 1,
-                    action: act,
-                });
-                line_buf.push_str(style);
-                line_buf.push_str(lbl);
-                line_buf.push_str("\x1b[48;5;234m ");
-                x += len + 1;
-                any_on_row = true;
-            }
-        }
-        if any_on_row {
-            let rem = w.saturating_sub(x - 1);
-            out.push_str(&format!(
-                "\x1b[{r};1H{line_buf}\x1b[48;5;234m{}\x1b[0m",
-                " ".repeat(rem)
-            ));
-            r += 1;
-        }
-
-        // Submit pending notice line if active
-        if let (Some(ref sp), Some((ref pid, picked))) = (&sp, &pending_picked) {
-            if pid == &sp.id && r + 2 < h {
-                let (bg, txt) = if *picked {
-                    ("\x1b[48;5;22m\x1b[38;5;156m", " ✓ Picked up by cph-submit")
-                } else {
-                    ("\x1b[48;5;24m\x1b[38;5;153m", " ◷ Queued on :27121/getSubmit")
-                };
-                let t = truncate_str(txt, w);
-                out.push_str(&format!(
-                    "\x1b[{r};1H{bg}{}\x1b[0m",
-                    pad_visible(&t, t.chars().count(), w)
-                ));
-                r += 1;
-            }
-        }
-
-        out.push_str(&format!(
-            "\x1b[{r};1H\x1b[38;5;238m{}\x1b[0m",
-            "─".repeat(w)
-        ));
-        r += 1;
-
-        let body_start = r;
+        let body_start = 3usize;
+        let div_row = h.saturating_sub(1);
         let footer_row = h;
-        let hint_row = h.saturating_sub(1);
-        let body_height = hint_row.saturating_sub(body_start);
+        let body_height = div_row.saturating_sub(body_start);
 
         let mut vlines: Vec<(String, Vec<(usize, usize, HitAction)>)> = Vec::new();
         let mut sel_range: Option<(usize, usize)> = None;
 
+        // Card outer horizontal width inside 1-col padding on each side when wide enough.
+        let card_pad = if w >= 30 { 1 } else { 0 };
+        let card_w = w.saturating_sub(card_pad * 2).max(16);
+
         if let Some(ref sp) = sp {
+            // Optional subtle compile error block
             if let Some(ref lr) = last_run {
                 if let Some(ref ce) = lr.compile_error {
+                    let inner_w = card_w.saturating_sub(4);
                     vlines.push((
                         format!(
-                            "\x1b[48;5;52m\x1b[38;5;210;1m{}\x1b[0m",
-                            pad_visible(" Compile Error:", 15, w)
+                            "{BG_BASE}{}{FG_RED}┌{}┐\x1b[0m",
+                            " ".repeat(card_pad),
+                            "─".repeat(card_w.saturating_sub(2))
                         ),
                         vec![],
                     ));
-                    for line in ce.lines().take(12) {
-                        let t = truncate_str(&format!(" {line}"), w);
+                    vlines.push((
+                        format!(
+                            "{BG_BASE}{}{FG_RED}│{BG_PANEL} \x1b[1m{}{BG_PANEL} {FG_RED}│\x1b[0m",
+                            " ".repeat(card_pad),
+                            pad_visible("COMPILE ERROR", 13, inner_w)
+                        ),
+                        vec![],
+                    ));
+                    for line in ce.lines().take(10) {
+                        let t = truncate_str(line, inner_w);
                         vlines.push((
                             format!(
-                                "\x1b[48;5;52m\x1b[38;5;217m{}\x1b[0m",
-                                pad_visible(&t, t.chars().count(), w)
+                                "{BG_BASE}{}{FG_RED}│{BG_PANEL} {FG_TEXT}{}{BG_PANEL} {FG_RED}│\x1b[0m",
+                                " ".repeat(card_pad),
+                                pad_visible(&t, t.chars().count(), inner_w)
                             ),
                             vec![],
                         ));
                     }
-                    vlines.push((String::new(), vec![]));
+                    vlines.push((
+                        format!(
+                            "{BG_BASE}{}{FG_RED}└{}┘\x1b[0m",
+                            " ".repeat(card_pad),
+                            "─".repeat(card_w.saturating_sub(2))
+                        ),
+                        vec![],
+                    ));
+                    vlines.push((full_base_line(w), vec![]));
                 }
             }
 
             if sp.problem.tests.is_empty() {
+                let msg = "No testcases. Press 'n' to add one.";
+                let t = truncate_str(msg, w.saturating_sub(2));
                 vlines.push((
-                    "\x1b[38;5;245m No testcases. Press 'n' to add one.\x1b[0m".to_string(),
+                    format!("{BG_BASE}{FG_MUTED} {}\x1b[0m", pad_visible(&t, t.chars().count(), w.saturating_sub(1))),
                     vec![],
                 ));
             }
@@ -1895,159 +2125,168 @@ impl TuiApp {
                     .and_then(|lr| lr.results.iter().find(|x| x.index == i));
                 let is_sel = i == self.selected_tc;
                 let is_collapsed = self.collapsed.contains(&(sp.id.clone(), i));
-                let accent = if is_sel {
-                    "\x1b[38;5;75m▌\x1b[0m"
+
+                let (card_bg, border_fg) = if is_sel {
+                    (BG_ACTIVE, FG_LINE_ACTIVE)
                 } else {
-                    " "
+                    (BG_PANEL, FG_LINE)
                 };
-                let chev = if is_collapsed { "▸" } else { "▾" };
-                let verdict_str = match res {
+                let pad_l = " ".repeat(card_pad);
+                let inner_w = card_w.saturating_sub(4);
+                let top_border = format!(
+                    "{BG_BASE}{pad_l}{border_fg}┌{}┐\x1b[0m",
+                    "─".repeat(card_w.saturating_sub(2))
+                );
+                let bot_border = format!(
+                    "{BG_BASE}{pad_l}{border_fg}└{}┘\x1b[0m",
+                    "─".repeat(card_w.saturating_sub(2))
+                );
+                let mid_divider = format!(
+                    "{BG_BASE}{pad_l}{border_fg}│{card_bg} {FG_LINE}{}{card_bg} {border_fg}│\x1b[0m",
+                    "─".repeat(inner_w)
+                );
+
+                vlines.push((top_border, vec![]));
+
+                let chev = if is_collapsed { ">" } else { "v" };
+                let tc_title = format!("{chev} TC {:02}", i + 1);
+                let (verdict_txt, verdict_fg, dur_txt) = match res {
                     Some(x) => match x.verdict {
-                        Verdict::Ac => {
-                            format!(" \x1b[48;5;22m\x1b[38;5;114;1m AC \x1b[0m {}ms", x.time_ms)
-                        }
-                        Verdict::Wa => {
-                            format!(" \x1b[48;5;52m\x1b[38;5;210;1m WA \x1b[0m {}ms", x.time_ms)
-                        }
-                        Verdict::Tle => {
-                            format!(" \x1b[48;5;94m\x1b[38;5;221;1m TLE \x1b[0m {}ms", x.time_ms)
-                        }
-                        Verdict::Re => {
-                            format!(" \x1b[48;5;53m\x1b[38;5;213;1m RE \x1b[0m {}ms", x.time_ms)
-                        }
-                        Verdict::Ce => " \x1b[48;5;52m\x1b[38;5;210;1m CE \x1b[0m".to_string(),
-                        Verdict::Done => {
-                            format!(" \x1b[48;5;24m\x1b[38;5;153;1m OK \x1b[0m {}ms", x.time_ms)
-                        }
+                        Verdict::Ac => ("AC", FG_GREEN, format!("{} ms", x.time_ms)),
+                        Verdict::Wa => ("WA", FG_RED, format!("{} ms", x.time_ms)),
+                        Verdict::Tle => ("TLE", FG_AMBER, format!("{} ms", x.time_ms)),
+                        Verdict::Re => ("RE", FG_RED, format!("{} ms", x.time_ms)),
+                        Verdict::Ce => ("CE", FG_RED, String::new()),
+                        Verdict::Done => ("OK", FG_BLUE, format!("{} ms", x.time_ms)),
                     },
-                    None => String::new(),
-                };
-                let verdict_vis = match res {
-                    Some(x) => match x.verdict {
-                        Verdict::Ce => 5,
-                        Verdict::Tle => format!(" TLE  {}ms", x.time_ms).chars().count(),
-                        _ => format!(" AC  {}ms", x.time_ms).chars().count(),
-                    },
-                    None => 0,
+                    None => ("", FG_MUTED, String::new()),
                 };
 
-                let left_text = format!("{chev} TC {}", i + 1);
-                let left_vis = 1 + left_text.chars().count() + verdict_vis;
-                let btns_vis = 7;
-                let pad = w.saturating_sub(left_vis + btns_vis);
-                let run_x1 = w.saturating_sub(6);
-                let del_x1 = w.saturating_sub(2);
-                let hdr = format!(
-                    "{accent}\x1b[48;5;236m\x1b[38;5;75;1m{left_text}\x1b[0;48;5;236m{verdict_str}\x1b[48;5;236m{}\x1b[48;5;70m\x1b[97;1m ▷ \x1b[48;5;236m \x1b[48;5;160m\x1b[97;1m ✕ \x1b[0m",
-                    " ".repeat(pad)
+                let mut header_vis = tc_title.chars().count();
+                let mut header_body = format!("{FG_TEXT}\x1b[1m{tc_title}\x1b[22m");
+                if !verdict_txt.is_empty() {
+                    header_body.push_str(&format!("  {verdict_fg}\x1b[1m{verdict_txt}\x1b[22m"));
+                    header_vis += 2 + verdict_txt.chars().count();
+                }
+                if !dur_txt.is_empty() {
+                    header_body.push_str(&format!("  {FG_MUTED}{dur_txt}"));
+                    header_vis += 2 + dur_txt.chars().count();
+                }
+                let fill = inner_w.saturating_sub(header_vis);
+                let hdr_line = format!(
+                    "{BG_BASE}{pad_l}{border_fg}│{card_bg} {header_body}{}{card_bg} {border_fg}│\x1b[0m",
+                    " ".repeat(fill)
                 );
-                vlines.push((
-                    hdr,
-                    vec![
-                        (1, run_x1.saturating_sub(1), HitAction::ToggleCollapse(i)),
-                        (run_x1, run_x1 + 2, HitAction::RunOne(i)),
-                        (del_x1, del_x1 + 2, HitAction::DeleteTest(i)),
-                    ],
-                ));
+                vlines.push((hdr_line, vec![(1, w, HitAction::ToggleCollapse(i))]));
 
                 if !is_collapsed {
-                    vlines.push((
-                        format!("{accent}\x1b[38;5;250m Input (i):\x1b[0m"),
-                        vec![(1, w, HitAction::EditInput(i))],
-                    ));
-                    push_box_lines(
+                    vlines.push((mid_divider, vec![]));
+
+                    push_card_section(
                         &mut vlines,
-                        accent,
+                        &pad_l,
+                        card_bg,
+                        border_fg,
+                        inner_w,
+                        "INPUT",
                         &tc.input,
-                        w,
-                        "\x1b[38;5;252m",
+                        FG_TEXT,
+                        BG_BASE,
+                        None,
                         Some(HitAction::EditInput(i)),
                         6,
                     );
-
-                    vlines.push((
-                        format!("{accent}\x1b[38;5;250m Expected (e):\x1b[0m"),
-                        vec![(1, w, HitAction::EditExpected(i))],
-                    ));
-                    push_box_lines(
+                    push_card_section(
                         &mut vlines,
-                        accent,
+                        &pad_l,
+                        card_bg,
+                        border_fg,
+                        inner_w,
+                        "EXPECTED",
                         &tc.output,
-                        w,
-                        "\x1b[38;5;252m",
+                        FG_TEXT,
+                        BG_BASE,
+                        None,
                         Some(HitAction::EditExpected(i)),
                         6,
                     );
 
                     if let Some(x) = res {
                         if x.verdict != Verdict::Ce {
-                            let color = if x.verdict == Verdict::Ac {
-                                "\x1b[38;5;114m"
+                            let actual_fg = if x.verdict == Verdict::Ac {
+                                FG_GREEN
+                            } else if x.verdict == Verdict::Done {
+                                FG_BLUE
                             } else {
-                                "\x1b[38;5;210m"
+                                FG_RED
                             };
-                            vlines.push((
-                                format!("{accent}\x1b[38;5;250m Actual:\x1b[0m"),
-                                vec![(1, w, HitAction::SelectTc(i))],
-                            ));
-                            push_box_lines(
+                            push_card_section(
                                 &mut vlines,
-                                accent,
+                                &pad_l,
+                                card_bg,
+                                border_fg,
+                                inner_w,
+                                "ACTUAL",
                                 &x.actual_output,
-                                w,
-                                color,
+                                actual_fg,
+                                BG_BASE,
+                                None,
                                 Some(HitAction::SelectTc(i)),
                                 6,
                             );
                         }
                         if !x.stderr.trim().is_empty() {
-                            vlines.push((
-                                format!("{accent}\x1b[38;5;203m Stderr:\x1b[0m"),
-                                vec![],
-                            ));
-                            push_box_lines(
+                            push_card_section(
                                 &mut vlines,
-                                accent,
+                                &pad_l,
+                                card_bg,
+                                border_fg,
+                                inner_w,
+                                "STDERR",
                                 &x.stderr,
-                                w,
-                                "\x1b[38;5;217m",
+                                FG_RED,
+                                BG_BASE,
+                                None,
                                 None,
                                 4,
                             );
                         }
                         if let Some(ref msg) = x.message {
-                            let t = truncate_str(&format!(" {msg}"), w.saturating_sub(2));
+                            let t = truncate_str(msg, inner_w);
                             vlines.push((
-                                format!("{accent}\x1b[38;5;215m{t}\x1b[0m"),
+                                format!(
+                                    "{BG_BASE}{pad_l}{border_fg}│{card_bg} {FG_AMBER}{}{card_bg} {border_fg}│\x1b[0m",
+                                    pad_visible(&t, t.chars().count(), inner_w)
+                                ),
                                 vec![],
                             ));
                         }
                     }
                 }
+
+                vlines.push((bot_border, vec![]));
                 let end_line = vlines.len().saturating_sub(1);
                 if is_sel {
                     sel_range = Some((start_line, end_line));
                 }
-                vlines.push((String::new(), vec![]));
             }
         } else {
-            vlines.push((String::new(), vec![]));
-            vlines.push((
-                "\x1b[38;5;250m Waiting for Competitive Companion...\x1b[0m".to_string(),
-                vec![],
-            ));
-            vlines.push((
-                format!("\x1b[38;5;244m Listening on :{port} & :{cport}\x1b[0m"),
-                vec![],
-            ));
-            vlines.push((
-                "\x1b[38;5;244m Click '+' in your browser to import.\x1b[0m".to_string(),
-                vec![],
-            ));
-            vlines.push((
-                "\x1b[38;5;244m Press 'p' to browse existing .cph files.\x1b[0m".to_string(),
-                vec![],
-            ));
+            vlines.push((full_base_line(w), vec![]));
+            for line in [
+                "Waiting for Competitive Companion...",
+                &format!("Listening on :{port} & :{cport}"),
+                "Click 'Send to editor' in your browser to import.",
+                "Press 'p' to open the problem list, '?' for keymap.",
+            ] {
+                let t = truncate_str(line, w.saturating_sub(4));
+                vlines.push((
+                    format!(
+                        "{BG_BASE}{FG_MUTED}  {}\x1b[0m",
+                        pad_visible(&t, t.chars().count(), w.saturating_sub(2))
+                    ),
+                    vec![],
+                ));
+            }
         }
 
         // Auto-scroll to keep the selected testcase card visible
@@ -2072,7 +2311,7 @@ impl TuiApp {
 
         for row_off in 0..body_height {
             let screen_row = body_start + row_off;
-            out.push_str(&format!("\x1b[{screen_row};1H\x1b[2K"));
+            out.push_str(&format!("\x1b[{screen_row};1H"));
             if let Some((text, acts)) = vlines.get(self.scroll_y + row_off) {
                 out.push_str(text);
                 for (x1, x2, act) in acts {
@@ -2083,30 +2322,54 @@ impl TuiApp {
                         action: act.clone(),
                     });
                 }
+            } else {
+                out.push_str(&full_base_line(w));
             }
         }
 
-        // Hint line
-        let hints = truncate_str(
-            " hjkl:Nav  r/R:Run  i/e:Edit  n:+TC  x:Del  s:Sub  ?:Keys",
-            w,
-        );
-        out.push_str(&format!(
-            "\x1b[{hint_row};1H\x1b[48;5;235m\x1b[38;5;245m{}\x1b[0m",
-            pad_visible(&hints, hints.chars().count(), w)
-        ));
+        // Bottom divider
+        render_divider(out, div_row, w);
 
-        // Status line (+ pending chord indicator)
-        let pending_tag = match self.main_pending {
-            Some(c) => format!("[{c}] "),
-            None => String::new(),
+        // Statusline (Figma: PANEL bg, mode badge left, transient status middle, TC 01 / 02 right)
+        let right_pos = if let Some(ref sp) = sp {
+            let total = sp.problem.tests.len();
+            if total > 0 {
+                format!("TC {:02} / {:02}", (self.selected_tc + 1).min(total), total)
+            } else {
+                "NO TESTS".to_string()
+            }
+        } else {
+            format!(":{port}")
         };
-        let st_txt = truncate_str(&format!(" {pending_tag}{}", self.status), w);
-        out.push_str(&format!(
-            "\x1b[{footer_row};1H\x1b[48;5;233m{}{}\x1b[0m",
-            self.status_color,
-            pad_visible(&st_txt, st_txt.chars().count(), w)
-        ));
+        let mut status_msg = String::new();
+        if let Some(c) = self.main_pending {
+            status_msg.push_str(&format!("[{c}] "));
+        }
+        if self.running {
+            status_msg.push_str("Running…");
+        } else if let (Some(ref sp), Some((ref pid, picked))) = (&sp, &pending_picked) {
+            if pid == &sp.id && self.status.is_empty() {
+                status_msg.push_str(if *picked {
+                    "Picked up by browser"
+                } else {
+                    "Queued for submit"
+                });
+            } else {
+                status_msg.push_str(&self.status);
+            }
+        } else {
+            status_msg.push_str(&self.status);
+        }
+        render_statusline(
+            out,
+            footer_row,
+            w,
+            "NORMAL",
+            BG_MODE_NORMAL,
+            FG_BLUE,
+            &status_msg,
+            &right_pos,
+        );
     }
 
     fn render_picker(
@@ -2121,189 +2384,230 @@ impl TuiApp {
         let h = self.rows;
         let list = self.filtered_problems(&query);
 
-        let mode_lbl = if filtering { "FILTER" } else { "NORMAL" };
-        let hdr = format!(" Problems ({}) [{mode_lbl}]", list.len());
-        out.push_str(&format!(
-            "\x1b[1;1H\x1b[48;5;32m\x1b[97;1m{}\x1b[0m",
-            pad_visible(&hdr, hdr.chars().count(), w)
-        ));
+        render_header_bar(
+            out,
+            w,
+            &format!("Problems ({})", list.len()),
+            if filtering { "FILTER" } else { "LIST" },
+            FG_BLUE,
+        );
+        render_divider(out, 2, w);
 
-        let search = truncate_str(&format!(" /{query}{}", if filtering { "_" } else { "" }), w);
+        let search = truncate_str(&format!(" /{query}{}", if filtering { "▏" } else { "" }), w);
         out.push_str(&format!(
-            "\x1b[2;1H\x1b[48;5;236m\x1b[38;5;221m{}\x1b[0m",
+            "\x1b[3;1H{BG_ACTIVE}{FG_AMBER}{}\x1b[0m",
             pad_visible(&search, search.chars().count(), w)
         ));
 
-        let view_h = h.saturating_sub(3).max(1);
+        let div_row = h.saturating_sub(1);
+        let view_h = div_row.saturating_sub(4);
         for i in 0..view_h {
-            let sr = 3 + i;
+            let sr = 4 + i;
             let idx = scroll_y + i;
-            out.push_str(&format!("\x1b[{sr};1H\x1b[2K"));
+            out.push_str(&format!("\x1b[{sr};1H"));
             if let Some((_, name, passed, count)) = list.get(idx) {
                 let tag = if *passed > 0 {
-                    format!(" [{passed}/{count}]")
+                    format!("{passed}/{count}")
                 } else {
-                    format!(" [{count}]")
+                    format!("{count}")
                 };
-                let max_n = w.saturating_sub(tag.chars().count() + 2);
-                let line = format!(" {}{}", truncate_str(name, max_n), tag);
+                let max_n = w.saturating_sub(tag.chars().count() + 4);
+                let shown = truncate_str(name, max_n);
+                let gap = w.saturating_sub(shown.chars().count() + tag.chars().count() + 3);
                 if idx == cursor {
+                    let tag_fg = if *passed == *count && *count > 0 {
+                        FG_GREEN
+                    } else {
+                        FG_TEXT
+                    };
                     out.push_str(&format!(
-                        "\x1b[48;5;24m\x1b[97;1m{}\x1b[0m",
-                        pad_visible(&line, line.chars().count(), w)
+                        "{BG_ACTIVE}{FG_BLUE}▎{FG_TEXT}\x1b[1m {shown}\x1b[22m{}{tag_fg}{tag} \x1b[0m",
+                        " ".repeat(gap)
                     ));
                 } else {
-                    out.push_str(&format!("\x1b[38;5;252m{line}\x1b[0m"));
+                    out.push_str(&format!(
+                        "{BG_BASE}  {FG_TEXT}{shown}{}{FG_MUTED}{tag} \x1b[0m",
+                        " ".repeat(gap)
+                    ));
                 }
+            } else {
+                out.push_str(&full_base_line(w));
             }
         }
 
-        let foot = if filtering {
-            " Type filter · C-n/C-p move · Esc: NORMAL"
+        render_divider(out, div_row, w);
+        let (mode_lbl, mode_bg, mode_fg, hint) = if filtering {
+            ("INSERT", BG_MODE_INSERT, FG_AMBER, "Type filter · Esc: normal")
         } else {
-            " j/k move · /: filter · Enter: Open · q: Back"
+            ("NORMAL", BG_MODE_NORMAL, FG_BLUE, "j/k · / filter · Enter · q")
         };
-        let f = truncate_str(foot, w);
-        out.push_str(&format!(
-            "\x1b[{h};1H\x1b[48;5;235m\x1b[38;5;245m{}\x1b[0m",
-            pad_visible(&f, f.chars().count(), w)
-        ));
+        render_statusline(out, h, w, mode_lbl, mode_bg, mode_fg, hint, "PICKER");
     }
+}
+
+// ---- Figma Design Palette (TrueColor ANSI) ----
+const BG_BASE: &str = "\x1b[48;2;12;17;24m"; // #0c1118
+const BG_PANEL: &str = "\x1b[48;2;17;25;35m"; // #111923
+const BG_ACTIVE: &str = "\x1b[48;2;20;33;49m"; // #142131
+const BG_MODE_NORMAL: &str = "\x1b[48;2;41;72;106m"; // #29486a
+const BG_MODE_INSERT: &str = "\x1b[48;2;107;81;44m"; // #6b512c
+const BG_RED_PILL: &str = "\x1b[48;2;64;29;34m";
+const BG_DIFF_EXP: &str = "\x1b[48;2;22;46;31m";
+
+enum DiffKind {
+    Same,
+    Expected,
+    Actual,
+}
+
+struct DiffRow {
+    kind: DiffKind,
+    line_no: Option<usize>,
+    text: String,
+    is_diff: bool,
+}
+
+fn build_diff_rows(expected: &str, actual: &str) -> Vec<DiffRow> {
+    let split_lines = |s: &str| -> Vec<String> {
+        let norm = s.replace("\r\n", "\n");
+        let mut v: Vec<String> = if norm.is_empty() {
+            Vec::new()
+        } else {
+            norm.split('\n').map(|l| l.to_string()).collect()
+        };
+        while v.last().is_some_and(|l| l.is_empty()) {
+            v.pop();
+        }
+        v
+    };
+    let exp = split_lines(expected);
+    let act = split_lines(actual);
+    let n = exp.len().max(act.len());
+    if n == 0 {
+        return vec![DiffRow {
+            kind: DiffKind::Same,
+            line_no: None,
+            text: "(empty output)".to_string(),
+            is_diff: false,
+        }];
+    }
+    let mut rows = Vec::new();
+    for i in 0..n {
+        let e = exp.get(i).map(|s| s.as_str());
+        let a = act.get(i).map(|s| s.as_str());
+        if e == a {
+            rows.push(DiffRow {
+                kind: DiffKind::Same,
+                line_no: Some(i + 1),
+                text: e.unwrap_or("").to_string(),
+                is_diff: false,
+            });
+        } else {
+            if let Some(el) = e {
+                rows.push(DiffRow {
+                    kind: DiffKind::Expected,
+                    line_no: Some(i + 1),
+                    text: el.to_string(),
+                    is_diff: true,
+                });
+            }
+            if let Some(al) = a {
+                rows.push(DiffRow {
+                    kind: DiffKind::Actual,
+                    line_no: Some(i + 1),
+                    text: al.to_string(),
+                    is_diff: true,
+                });
+            }
+        }
+    }
+    rows
+}
+
+const FG_TEXT: &str = "\x1b[38;2;220;230;242m"; // #dce6f2
+const FG_MUTED: &str = "\x1b[38;2;155;174;192m"; // #9baec0
+const FG_SUBTLE: &str = "\x1b[38;2;119;137;158m"; // #77899e
+const FG_LINE: &str = "\x1b[38;2;40;52;68m"; // #283444
+const FG_LINE_ACTIVE: &str = "\x1b[38;2;67;109;154m"; // #436d9a
+const FG_GREEN: &str = "\x1b[38;2;157;226;167m"; // #9de2a7
+const FG_RED: &str = "\x1b[38;2;240;134;137m"; // #f08689
+const FG_BLUE: &str = "\x1b[38;2;124;183;255m"; // #7cb7ff
+const FG_AMBER: &str = "\x1b[38;2;245;196;119m"; // #f5c477
+
+fn full_base_line(w: usize) -> String {
+    format!("{BG_BASE}{}\x1b[0m", " ".repeat(w))
+}
+
+fn render_header_bar(out: &mut String, w: usize, title: &str, right: &str, right_fg: &str) {
+    let right_vis = right.chars().count();
+    let max_title = w.saturating_sub(right_vis + 4).max(4);
+    let shown = truncate_str(title, max_title);
+    let gap = w.saturating_sub(shown.chars().count() + right_vis + 3);
+    out.push_str(&format!(
+        "\x1b[1;1H{BG_PANEL} {FG_TEXT}\x1b[1m{shown}\x1b[22m{}{right_fg}\x1b[1m{right}\x1b[22m \x1b[0m",
+        " ".repeat(gap)
+    ));
+}
+
+fn render_divider(out: &mut String, row: usize, w: usize) {
+    out.push_str(&format!(
+        "\x1b[{row};1H{BG_BASE}{FG_LINE}{}\x1b[0m",
+        "─".repeat(w)
+    ));
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_edit(
-    w: usize,
-    h: usize,
+fn render_statusline(
     out: &mut String,
-    tc_idx: usize,
-    field: EditField,
-    lines: &[String],
-    cur_row: usize,
-    cur_col: usize,
-    scroll_y: usize,
-    vim: &VimMode,
+    row: usize,
+    w: usize,
+    mode: &str,
+    mode_bg: &str,
+    mode_fg: &str,
     msg: &str,
+    right: &str,
 ) {
-    let fname = match field {
-        EditField::Input => "In",
-        EditField::Expected => "Exp",
+    let badge = format!(" {mode} ");
+    let badge_vis = badge.chars().count();
+    let right_vis = right.chars().count();
+    let avail_msg = w.saturating_sub(badge_vis + right_vis + 5);
+    let shown_msg = if !msg.trim().is_empty() && avail_msg > 2 {
+        format!(" {}", truncate_str(msg.trim(), avail_msg))
+    } else {
+        String::new()
     };
-    let (badge, badge_bg) = match vim {
-        VimMode::Insert => (" INSERT ", "\x1b[48;5;28m\x1b[97;1m"),
-        VimMode::Normal => (" NORMAL ", "\x1b[48;5;24m\x1b[97;1m"),
-        VimMode::Command(_) => (" CMD ", "\x1b[48;5;136m\x1b[97;1m"),
-    };
-    let hdr_l = format!(" TC{} {fname}", tc_idx + 1);
-    let btns = " [Save] [Esc] ";
-    let used = badge.chars().count() + hdr_l.chars().count() + btns.chars().count();
-    let gap = w.saturating_sub(used);
+    let msg_vis = shown_msg.chars().count();
+    let gap = w.saturating_sub(badge_vis + msg_vis + right_vis + 3);
     out.push_str(&format!(
-        "\x1b[1;1H{badge_bg}{badge}\x1b[48;5;236m\x1b[97;1m{hdr_l}{}{btns}\x1b[0m",
+        "\x1b[{row};1H{BG_PANEL} {mode_bg}{mode_fg}\x1b[1m{badge}\x1b[22m{BG_PANEL}{FG_MUTED}{shown_msg}{}{FG_MUTED}{right} \x1b[0m",
         " ".repeat(gap)
     ));
-
-    let view_h = h.saturating_sub(2).max(1);
-    for i in 0..view_h {
-        let sr = 2 + i;
-        out.push_str(&format!("\x1b[{sr};1H\x1b[48;5;233m\x1b[2K"));
-        if let Some(line) = lines.get(scroll_y + i) {
-            let shown = truncate_str(line, w.saturating_sub(2));
-            out.push_str(&format!("\x1b[38;5;253m {shown}\x1b[0m"));
-        }
-    }
-
-    let foot_str = match vim {
-        VimMode::Command(cmd) => format!(":{cmd}"),
-        _ => format!(" {msg}"),
-    };
-    let foot = truncate_str(&foot_str, w);
-    out.push_str(&format!(
-        "\x1b[{h};1H\x1b[48;5;235m\x1b[38;5;249m{}\x1b[0m",
-        pad_visible(&foot, foot.chars().count(), w)
-    ));
-
-    if matches!(vim, VimMode::Command(_)) {
-        let cx = (foot_str.chars().count() + 1).min(w);
-        out.push_str(&format!("\x1b[{h};{cx}H\x1b[?25h"));
-    } else if cur_row >= scroll_y && cur_row < scroll_y + view_h {
-        let cy = 2 + (cur_row - scroll_y);
-        let cx = (2 + cur_col).min(w);
-        out.push_str(&format!("\x1b[{cy};{cx}H\x1b[?25h"));
-    }
 }
 
-fn render_help(w: usize, h: usize, out: &mut String) {
-    let hdr = " CPH Vim Shortcuts";
-    out.push_str(&format!(
-        "\x1b[1;1H\x1b[48;5;32m\x1b[97;1m{}\x1b[0m",
-        pad_visible(hdr, hdr.chars().count(), w)
-    ));
-
-    let rows = [
-        "Navigation",
-        " j / k        Next / Prev TC",
-        " h / l        Collapse / Expand TC",
-        " gg / G       First / Last TC",
-        " za / zM / zR Toggle / Fold / Open all",
-        " H / L        Prev / Next problem",
-        " C-d / C-u    Scroll half page",
-        "",
-        "Actions",
-        " r / Enter    Run ALL testcases",
-        " R / 1-9      Run selected / TC #",
-        " i / e        Edit Input / Expected",
-        " I / E        Edit in NORMAL mode",
-        " n / a        New testcase (+edit)",
-        " x / dd       Delete selected TC",
-        " s            Submit (cph-submit)",
-        " o            Toggle ONLINE_JUDGE",
-        " p / /        Problem picker",
-        " v / f / gf   Open solution in Zed",
-        " w            Open Web GUI",
-        " D            Remove .prob (keep src)",
-        " u            Rescan folder",
-        " q            Quit",
-        "",
-        "Editor (Modal Vim)",
-        " jj / Esc     INSERT -> NORMAL",
-        " hjkl w b 0 $ Motion   o/O new line",
-        " :w :wq :q    Save / Exit  (ZZ / ZQ)",
-        " C-s          Save & return anytime",
-    ];
-
-    let view_h = h.saturating_sub(2);
-    for i in 0..view_h {
-        let sr = 2 + i;
-        out.push_str(&format!("\x1b[{sr};1H\x1b[48;5;233m\x1b[2K"));
-        if let Some(line) = rows.get(i) {
-            let color = if !line.starts_with(' ') && !line.is_empty() {
-                "\x1b[38;5;75;1m "
-            } else {
-                "\x1b[38;5;252m"
-            };
-            let shown = truncate_str(line, w.saturating_sub(1));
-            out.push_str(&format!("{color}{shown}\x1b[0m"));
-        }
-    }
-
-    let foot = truncate_str(" Press q / Esc / Enter to close", w);
-    out.push_str(&format!(
-        "\x1b[{h};1H\x1b[48;5;235m\x1b[38;5;245m{}\x1b[0m",
-        pad_visible(&foot, foot.chars().count(), w)
-    ));
-}
-
-fn push_box_lines(
+#[allow(clippy::too_many_arguments)]
+fn push_card_section(
     vlines: &mut Vec<(String, Vec<(usize, usize, HitAction)>)>,
-    accent: &str,
+    pad_l: &str,
+    card_bg: &str,
+    border_fg: &str,
+    inner_w: usize,
+    label: &str,
     text: &str,
-    w: usize,
-    fg: &str,
+    content_fg: &str,
+    well_bg: &str,
+    well_border: Option<&str>,
     click: Option<HitAction>,
     max_lines: usize,
 ) {
-    let inner_w = w.saturating_sub(4).max(8);
+    let lbl_acts = click.clone().map(|a| vec![(1, inner_w + 4, a)]).unwrap_or_default();
+    vlines.push((
+        format!(
+            "{BG_BASE}{pad_l}{border_fg}│{card_bg} {FG_MUTED}\x1b[1m{}\x1b[22m{card_bg} {border_fg}│\x1b[0m",
+            pad_visible(label, label.chars().count(), inner_w)
+        ),
+        lbl_acts,
+    ));
+
     let normalized = text.replace("\r\n", "\n");
     let mut trimmed: Vec<&str> = if normalized.is_empty() {
         vec![""]
@@ -2314,30 +2618,262 @@ fn push_box_lines(
         trimmed.pop();
     }
 
+    let box_inner = inner_w.saturating_sub(2).max(4);
     let show = trimmed.len().min(max_lines);
-    for line in trimmed.iter().take(show) {
-        let shown = truncate_str(line, inner_w);
-        let acts = click.clone().map(|a| vec![(1, w, a)]).unwrap_or_default();
+    if let Some(wb) = well_border {
         vlines.push((
             format!(
-                "{accent} \x1b[48;5;233m{fg} {}\x1b[0m",
-                pad_visible(&shown, shown.chars().count(), inner_w + 1)
+                "{BG_BASE}{pad_l}{border_fg}│{card_bg} {wb}┌{}┐{card_bg} {border_fg}│\x1b[0m",
+                "─".repeat(inner_w.saturating_sub(2))
             ),
-            acts,
+            vec![],
         ));
+        for line in trimmed.iter().take(show) {
+            let shown = truncate_str(line, box_inner.saturating_sub(1));
+            let acts = click.clone().map(|a| vec![(1, inner_w + 4, a)]).unwrap_or_default();
+            vlines.push((
+                format!(
+                    "{BG_BASE}{pad_l}{border_fg}│{card_bg} {wb}│{well_bg} {content_fg}{}{well_bg}{wb}│{card_bg} {border_fg}│\x1b[0m",
+                    pad_visible(&shown, shown.chars().count(), box_inner.saturating_sub(1))
+                ),
+                acts,
+            ));
+        }
+        vlines.push((
+            format!(
+                "{BG_BASE}{pad_l}{border_fg}│{card_bg} {wb}└{}┘{card_bg} {border_fg}│\x1b[0m",
+                "─".repeat(inner_w.saturating_sub(2))
+            ),
+            vec![],
+        ));
+    } else {
+        for line in trimmed.iter().take(show) {
+            let shown = truncate_str(line, box_inner);
+            let acts = click.clone().map(|a| vec![(1, inner_w + 4, a)]).unwrap_or_default();
+            vlines.push((
+                format!(
+                    "{BG_BASE}{pad_l}{border_fg}│{card_bg} {well_bg} {content_fg}{} {card_bg} {border_fg}│\x1b[0m",
+                    pad_visible(&shown, shown.chars().count(), box_inner)
+                ),
+                acts,
+            ));
+        }
     }
+
     if trimmed.len() > max_lines {
         let more = format!("… ({} more lines)", trimmed.len() - max_lines);
-        let shown = truncate_str(&more, inner_w);
-        let acts = click.map(|a| vec![(1, w, a)]).unwrap_or_default();
+        let shown = truncate_str(&more, box_inner);
+        let acts = click.map(|a| vec![(1, inner_w + 4, a)]).unwrap_or_default();
         vlines.push((
             format!(
-                "{accent} \x1b[48;5;233m\x1b[38;5;244m {}\x1b[0m",
-                pad_visible(&shown, shown.chars().count(), inner_w + 1)
+                "{BG_BASE}{pad_l}{border_fg}│{card_bg} {well_bg} {FG_MUTED}{} {card_bg} {border_fg}│\x1b[0m",
+                pad_visible(&shown, shown.chars().count(), box_inner)
             ),
             acts,
         ));
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_edit(
+    w: usize,
+    h: usize,
+    out: &mut String,
+    hdr_title: &str,
+    hdr_score: &str,
+    hdr_score_fg: &str,
+    tc_idx: usize,
+    field: EditField,
+    lines: &[String],
+    cur_row: usize,
+    cur_col: usize,
+    scroll_y: usize,
+    vim: &VimMode,
+    msg: &str,
+) {
+    render_header_bar(out, w, hdr_title, hdr_score, hdr_score_fg);
+    render_divider(out, 2, w);
+
+    let fname = match field {
+        EditField::Input => "INPUT",
+        EditField::Expected => "EXPECTED",
+        EditField::Actual => "ACTUAL",
+    };
+    let div_row = h.saturating_sub(1);
+    let inner_w = w.saturating_sub(4).max(8);
+
+    // Card header inside edit view
+    out.push_str(&format!(
+        "\x1b[3;1H{BG_BASE} {FG_LINE_ACTIVE}┌{}┐\x1b[0m",
+        "─".repeat(w.saturating_sub(4).max(2))
+    ));
+    let tc_lbl = format!("v TC {:02}  {fname}", tc_idx + 1);
+    out.push_str(&format!(
+        "\x1b[4;1H{BG_BASE} {FG_LINE_ACTIVE}│{BG_ACTIVE} {FG_TEXT}\x1b[1m{}\x1b[22m{BG_ACTIVE} {FG_LINE_ACTIVE}│\x1b[0m",
+        pad_visible(&tc_lbl, tc_lbl.chars().count(), inner_w.saturating_sub(2))
+    ));
+    out.push_str(&format!(
+        "\x1b[5;1H{BG_BASE} {FG_LINE_ACTIVE}├{}┤\x1b[0m",
+        "─".repeat(w.saturating_sub(4).max(2))
+    ));
+
+    let view_start = 6usize;
+    let view_end = div_row.saturating_sub(1);
+    let view_h = view_end.saturating_sub(view_start).max(1);
+    let text_w = inner_w.saturating_sub(2).max(4);
+
+    for i in 0..view_h {
+        let sr = view_start + i;
+        let line_text = lines.get(scroll_y + i).map(|s| s.as_str()).unwrap_or("");
+        let shown = truncate_str(line_text, text_w);
+        out.push_str(&format!(
+            "\x1b[{sr};1H{BG_BASE} {FG_LINE_ACTIVE}│{BG_ACTIVE} {FG_TEXT}{}{BG_ACTIVE} {FG_LINE_ACTIVE}│\x1b[0m",
+            pad_visible(&shown, shown.chars().count(), text_w)
+        ));
+    }
+
+    out.push_str(&format!(
+        "\x1b[{view_end};1H{BG_BASE} {FG_LINE_ACTIVE}└{}┘\x1b[0m",
+        "─".repeat(w.saturating_sub(4).max(2))
+    ));
+    render_divider(out, div_row, w);
+
+    let right_pos = format!("TC {:02} / {fname}", tc_idx + 1);
+    match vim {
+        VimMode::Command(cmd) => {
+            let line = truncate_str(&format!(":{cmd}"), w);
+            out.push_str(&format!(
+                "\x1b[{h};1H{BG_PANEL}{FG_AMBER}{}\x1b[0m",
+                pad_visible(&line, line.chars().count(), w)
+            ));
+            let cx = (format!(":{cmd}").chars().count() + 1).min(w);
+            out.push_str(&format!("\x1b[{h};{cx}H\x1b[?25h"));
+        }
+        VimMode::Insert => {
+            render_statusline(out, h, w, "INSERT", BG_MODE_INSERT, FG_AMBER, msg, &right_pos);
+            if cur_row >= scroll_y && cur_row < scroll_y + view_h {
+                let cy = view_start + (cur_row - scroll_y);
+                let cx = (4 + cur_col).min(w.saturating_sub(2));
+                out.push_str(&format!("\x1b[{cy};{cx}H\x1b[?25h"));
+            }
+        }
+        VimMode::Normal => {
+            render_statusline(out, h, w, "NORMAL", BG_MODE_NORMAL, FG_BLUE, msg, &right_pos);
+            if cur_row >= scroll_y && cur_row < scroll_y + view_h {
+                let cy = view_start + (cur_row - scroll_y);
+                let cx = (4 + cur_col).min(w.saturating_sub(2));
+                out.push_str(&format!("\x1b[{cy};{cx}H\x1b[?25h"));
+            }
+        }
+    }
+}
+
+fn render_help(
+    w: usize,
+    h: usize,
+    out: &mut String,
+    hdr_title: &str,
+    hdr_score: &str,
+    hdr_score_fg: &str,
+) {
+    render_header_bar(out, w, hdr_title, hdr_score, hdr_score_fg);
+    render_divider(out, 2, w);
+
+    let div_row = h.saturating_sub(1);
+    let inner_w = w.saturating_sub(4).max(8);
+
+    enum HelpRow<'a> {
+        Title(&'a str, &'a str),
+        Section(&'a str),
+        Key(&'a str, &'a str),
+        Divider,
+        Note(&'a str),
+    }
+
+    let rows = [
+        HelpRow::Title("Keyboard shortcuts", "Esc / ?"),
+        HelpRow::Section("NAVIGATION"),
+        HelpRow::Key("j / k", "Next / previous test"),
+        HelpRow::Key("h / l", "Collapse / expand"),
+        HelpRow::Key("Enter", "Toggle / run test"),
+        HelpRow::Key("gg / G", "First / last test"),
+        HelpRow::Divider,
+        HelpRow::Section("JUDGE ACTIONS"),
+        HelpRow::Key("r / R", "Run all / run selected"),
+        HelpRow::Key("n", "Add test case"),
+        HelpRow::Key("s", "Submit solution"),
+        HelpRow::Key("dd", "Delete selected (confirm)"),
+        HelpRow::Divider,
+        HelpRow::Section("EDIT MODE"),
+        HelpRow::Key("i / e / a", "Open input / expected / actual"),
+        HelpRow::Key("i (inside)", "Enter INSERT mode"),
+        HelpRow::Key("Esc / jj", "Return to normal mode"),
+        HelpRow::Divider,
+        HelpRow::Section("OPEN & HELP"),
+        HelpRow::Key("p / v", "Problem list / Zed"),
+        HelpRow::Key("w / o", "Web / online judge"),
+        HelpRow::Key("?", "Toggle this keymap"),
+        HelpRow::Divider,
+        HelpRow::Section("DIFF & NAVIGATION"),
+        HelpRow::Key("gd / =", "Open output diff"),
+        HelpRow::Key("]c / [c", "Next / prev diff hunk"),
+        HelpRow::Key("Ctrl+d/u", "Scroll half a page"),
+        HelpRow::Key("H / L", "Prev / next problem"),
+        HelpRow::Key("D", "Remove .prob (keep src)"),
+        HelpRow::Note("INSERT accepts literal input; Esc exits."),
+    ];
+
+    let view_h = div_row.saturating_sub(3);
+    for i in 0..view_h {
+        let sr = 3 + i;
+        out.push_str(&format!("\x1b[{sr};1H"));
+        if let Some(row) = rows.get(i) {
+            match row {
+                HelpRow::Title(left, right) => {
+                    let gap = inner_w.saturating_sub(left.chars().count() + right.chars().count());
+                    out.push_str(&format!(
+                        "{BG_BASE}  {FG_TEXT}\x1b[1m{left}\x1b[22m{}{FG_BLUE}{right}  \x1b[0m",
+                        " ".repeat(gap)
+                    ));
+                }
+                HelpRow::Section(s) => {
+                    let t = truncate_str(s, inner_w);
+                    out.push_str(&format!(
+                        "{BG_BASE}  {FG_SUBTLE}\x1b[1m{}\x1b[22m  \x1b[0m",
+                        pad_visible(&t, t.chars().count(), inner_w)
+                    ));
+                }
+                HelpRow::Key(k, desc) => {
+                    let kw = 10usize.min(inner_w / 3);
+                    let dw = inner_w.saturating_sub(kw + 2);
+                    let d = truncate_str(desc, dw);
+                    out.push_str(&format!(
+                        "{BG_BASE}  {FG_BLUE}\x1b[1m{}\x1b[22m  {FG_TEXT}{}  \x1b[0m",
+                        pad_visible(k, k.chars().count(), kw),
+                        pad_visible(&d, d.chars().count(), dw)
+                    ));
+                }
+                HelpRow::Divider => {
+                    out.push_str(&format!(
+                        "{BG_BASE}  {FG_LINE}{}  \x1b[0m",
+                        "─".repeat(inner_w)
+                    ));
+                }
+                HelpRow::Note(n) => {
+                    let t = truncate_str(n, inner_w);
+                    out.push_str(&format!(
+                        "{BG_BASE}  {FG_MUTED}{}  \x1b[0m",
+                        pad_visible(&t, t.chars().count(), inner_w)
+                    ));
+                }
+            }
+        } else {
+            out.push_str(&full_base_line(w));
+        }
+    }
+
+    render_divider(out, div_row, w);
+    render_statusline(out, h, w, "NORMAL", BG_MODE_NORMAL, FG_BLUE, "", "KEYMAP");
 }
 
 pub fn run_tui(state: Arc<Mutex<AppState>>) -> Result<(), String> {

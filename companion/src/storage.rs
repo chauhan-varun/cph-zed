@@ -155,7 +155,44 @@ pub fn generate_solution_with_cursor(
     problem: &Problem,
     language: &str,
 ) -> (String, Option<(usize, usize)>) {
-    if normalize_language(language) == "cpp" {
+    let lang = normalize_language(language);
+    if let Some(ref raw_tpl) = problem.code_template {
+        let tpl = raw_tpl.trim();
+        if !tpl.is_empty() {
+            let content = match lang {
+                "cpp" => {
+                    let main_body = build_gfg_cpp_harness(tpl);
+                    format!(
+                        "// Problem: {}\n// Group: {}\n// URL: {}\n// Time: {}  Memory: {} MB\n\n\
+                         #include <bits/stdc++.h>\nusing namespace std;\n\n{}\n\n{}\n",
+                        problem.name,
+                        problem.group,
+                        problem.url,
+                        problem.time_limit_str(),
+                        problem.memory_limit,
+                        tpl,
+                        main_body
+                    )
+                }
+                "python" => format!(
+                    "# Problem: {}\n# Group: {}\n# URL: {}\n\n{}\n\nif __name__ == \"__main__\":\n    sol = Solution()\n    # Write local tests here\n",
+                    problem.name, problem.group, problem.url, tpl
+                ),
+                "java" => format!(
+                    "// Problem: {}\n// Group: {}\n// URL: {}\n\n{}\n",
+                    problem.name, problem.group, problem.url, tpl
+                ),
+                _ => format!(
+                    "// Problem: {}\n// Group: {}\n// URL: {}\n\n{}\n",
+                    problem.name, problem.group, problem.url, tpl
+                ),
+            };
+            let cursor = find_cursor_in_text(&content);
+            return (content, cursor);
+        }
+    }
+
+    if lang == "cpp" {
         if let Some((content, cursor)) = load_zed_cpp_snippet(problem) {
             return (content, cursor);
         }
@@ -176,6 +213,266 @@ pub fn generate_solution_with_cursor(
         .replace("{{memory_limit}}", &problem.memory_limit.to_string());
     let cursor = find_cursor_in_text(&content);
     (content, cursor)
+}
+
+fn normalize_cpp_type(raw: &str) -> String {
+    let mut t = raw.trim().to_string();
+    if let Some(rest) = t.strip_prefix("const ") {
+        t = rest.trim().to_string();
+    }
+    while let Some(rest) = t.strip_suffix('&').or_else(|| t.strip_suffix("const")) {
+        t = rest.trim().to_string();
+    }
+    t.replace(" ", "")
+}
+
+fn split_cpp_params(params: &str) -> Vec<(String, String)> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    for (i, ch) in params.char_indices() {
+        match ch {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(params[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = params[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+
+    let mut out = Vec::new();
+    for p in parts {
+        let trimmed = p.trim();
+        let name_start = trimmed
+            .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let name = trimmed[name_start..].trim().to_string();
+        let raw_type = trimmed[..name_start].trim();
+        if name.is_empty() || raw_type.is_empty() {
+            return Vec::new();
+        }
+        out.push((normalize_cpp_type(raw_type), name));
+    }
+    out
+}
+
+fn parse_gfg_cpp_signature(tpl: &str) -> Option<(String, String, Vec<(String, String)>)> {
+    let pub_idx = tpl.find("public:")?;
+    let after_pub = &tpl[pub_idx + "public:".len()..];
+    for line in after_pub.lines() {
+        let s = line.trim();
+        if s.is_empty() || s.starts_with("//") || s.starts_with("/*") {
+            continue;
+        }
+        let open_paren = s.find('(')?;
+        let close_paren = s.rfind(')')?;
+        if close_paren < open_paren {
+            return None;
+        }
+        let before = s[..open_paren].trim();
+        let split_at = before.rfind(|c: char| c.is_whitespace() || c == '&' || c == '*')?;
+        let ret = normalize_cpp_type(&before[..=split_at]);
+        let method = before[split_at + 1..].trim().to_string();
+        if ret.is_empty() || method.is_empty() || !method.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let params_raw = s[open_paren + 1..close_paren].trim();
+        let params = if params_raw.is_empty() || params_raw == "void" {
+            Vec::new()
+        } else {
+            let parsed = split_cpp_params(params_raw);
+            if parsed.is_empty() {
+                return None;
+            }
+            parsed
+        };
+        return Some((ret, method, params));
+    }
+    None
+}
+
+fn is_supported_gfg_param(ty: &str) -> bool {
+    matches!(
+        ty,
+        "int"
+            | "long"
+            | "longlong"
+            | "double"
+            | "float"
+            | "bool"
+            | "char"
+            | "string"
+            | "vector<int>"
+            | "vector<longlong>"
+            | "vector<double>"
+            | "vector<string>"
+            | "vector<char>"
+            | "vector<vector<int>>"
+            | "vector<vector<longlong>>"
+            | "vector<vector<string>>"
+    )
+}
+
+fn is_supported_gfg_ret(ty: &str) -> bool {
+    ty == "void" || is_supported_gfg_param(ty)
+}
+
+fn build_gfg_cpp_harness(tpl: &str) -> String {
+    let fallback = "int main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n\n    Solution sol;\n    // Write local tests here\n    return 0;\n}".to_string();
+    let Some((ret, method, params)) = parse_gfg_cpp_signature(tpl) else {
+        return fallback;
+    };
+    if !is_supported_gfg_ret(&ret) || !params.iter().all(|(t, _)| is_supported_gfg_param(t)) {
+        return fallback;
+    }
+
+    let mut code = String::from(
+        "int main() {\n\
+         \x20   ios::sync_with_stdio(false);\n\
+         \x20   cin.tie(nullptr);\n\
+         \x20   string _all((istreambuf_iterator<char>(cin)), istreambuf_iterator<char>());\n\
+         \x20   auto _trim = [](string s) {\n\
+         \x20       size_t a = s.find_first_not_of(\" \\t\\r\\n\");\n\
+         \x20       if (a == string::npos) return string();\n\
+         \x20       size_t b = s.find_last_not_of(\" \\t\\r\\n\");\n\
+         \x20       return s.substr(a, b - a + 1);\n\
+         \x20   };\n\
+         \x20   auto _extract = [&](const string& key) -> string {\n\
+         \x20       size_t p = _all.find(key);\n\
+         \x20       while (p != string::npos) {\n\
+         \x20           bool left_ok = (p == 0) || (!isalnum((unsigned char)_all[p - 1]) && _all[p - 1] != '_');\n\
+         \x20           size_t q = p + key.size();\n\
+         \x20           bool right_ok = (q >= _all.size()) || (!isalnum((unsigned char)_all[q]) && _all[q] != '_');\n\
+         \x20           if (left_ok && right_ok) {\n\
+         \x20               while (q < _all.size() && (_all[q] == ' ' || _all[q] == '[' || _all[q] == ']')) q++;\n\
+         \x20               if (q < _all.size() && _all[q] == '=') {\n\
+         \x20                   q++;\n\
+         \x20                   while (q < _all.size() && isspace((unsigned char)_all[q])) q++;\n\
+         \x20                   if (q < _all.size() && _all[q] == '[') {\n\
+         \x20                       int d = 0; size_t st = q; bool in_s = false;\n\
+         \x20                       for (; q < _all.size(); q++) {\n\
+         \x20                           if (_all[q] == '\"' && (q == 0 || _all[q - 1] != '\\\\')) in_s = !in_s;\n\
+         \x20                           else if (!in_s && _all[q] == '[') d++;\n\
+         \x20                           else if (!in_s && _all[q] == ']') { if (--d == 0) { q++; break; } }\n\
+         \x20                       }\n\
+         \x20                       return _all.substr(st, q - st);\n\
+         \x20                   }\n\
+         \x20                   if (q < _all.size() && (_all[q] == '\"' || _all[q] == '\\'')) {\n\
+         \x20                       char qc = _all[q++]; size_t st = q;\n\
+         \x20                       while (q < _all.size() && !(_all[q] == qc && _all[q - 1] != '\\\\')) q++;\n\
+         \x20                       return _all.substr(st, q - st);\n\
+         \x20                   }\n\
+         \x20                   size_t st = q;\n\
+         \x20                   while (q < _all.size() && _all[q] != ',' && _all[q] != '\\n' && _all[q] != '\\r') q++;\n\
+         \x20                   return _trim(_all.substr(st, q - st));\n\
+         \x20               }\n\
+         \x20           }\n\
+         \x20           p = _all.find(key, p + 1);\n\
+         \x20       }\n\
+         \x20       return _trim(_all);\n\
+         \x20   };\n\
+         \x20   auto _pInt = [&](const string& v) -> long long { string t = _trim(v); return t.empty() ? 0 : stoll(t); };\n\
+         \x20   auto _pDbl = [&](const string& v) -> double { string t = _trim(v); return t.empty() ? 0.0 : stod(t); };\n\
+         \x20   auto _pBool = [&](const string& v) -> bool { string t = _trim(v); return t == \"true\" || t == \"1\"; };\n\
+         \x20   auto _pStr = [&](const string& v) -> string {\n\
+         \x20       string t = _trim(v);\n\
+         \x20       if (t.size() >= 2 && ((t.front() == '\"' && t.back() == '\"') || (t.front() == '\\'' && t.back() == '\\''))) return t.substr(1, t.size() - 2);\n\
+         \x20       return t;\n\
+         \x20   };\n\
+         \x20   auto _splitTop = [&](const string& s) {\n\
+         \x20       vector<string> out; string t = _trim(s);\n\
+         \x20       if (t.size() >= 2 && t.front() == '[' && t.back() == ']') t = t.substr(1, t.size() - 2);\n\
+         \x20       int d = 0; bool in_s = false; size_t st = 0;\n\
+         \x20       for (size_t i = 0; i < t.size(); i++) {\n\
+         \x20           if (t[i] == '\"' && (i == 0 || t[i - 1] != '\\\\')) in_s = !in_s;\n\
+         \x20           else if (!in_s && t[i] == '[') d++;\n\
+         \x20           else if (!in_s && t[i] == ']') d--;\n\
+         \x20           else if (!in_s && d == 0 && t[i] == ',') {\n\
+         \x20               string x = _trim(t.substr(st, i - st)); if (!x.empty()) out.push_back(x); st = i + 1;\n\
+         \x20           }\n\
+         \x20       }\n\
+         \x20       string x = _trim(t.substr(st)); if (!x.empty()) out.push_back(x);\n\
+         \x20       return out;\n\
+         \x20   };\n\
+         \x20   auto _pVI = [&](const string& s) { vector<int> r; for (auto& x : _splitTop(s)) r.push_back((int)_pInt(x)); return r; };\n\
+         \x20   auto _pVLL = [&](const string& s) { vector<long long> r; for (auto& x : _splitTop(s)) r.push_back(_pInt(x)); return r; };\n\
+         \x20   auto _pVD = [&](const string& s) { vector<double> r; for (auto& x : _splitTop(s)) r.push_back(_pDbl(x)); return r; };\n\
+         \x20   auto _pVS = [&](const string& s) { vector<string> r; for (auto& x : _splitTop(s)) r.push_back(_pStr(x)); return r; };\n\
+         \x20   auto _pVC = [&](const string& s) { vector<char> r; for (auto& x : _splitTop(s)) { string z = _pStr(x); r.push_back(z.empty() ? ' ' : z[0]); } return r; };\n\
+         \x20   auto _pVVI = [&](const string& s) { vector<vector<int>> r; for (auto& x : _splitTop(s)) r.push_back(_pVI(x)); return r; };\n\
+         \x20   auto _pVVLL = [&](const string& s) { vector<vector<long long>> r; for (auto& x : _splitTop(s)) r.push_back(_pVLL(x)); return r; };\n\
+         \x20   auto _pVVS = [&](const string& s) { vector<vector<string>> r; for (auto& x : _splitTop(s)) r.push_back(_pVS(x)); return r; };\n",
+    );
+
+    let mut arg_names = Vec::new();
+    for (ty, name) in &params {
+        let var = format!("_arg_{name}");
+        let expr = match ty.as_str() {
+            "int" => format!("int {var} = (int)_pInt(_extract(\"{name}\"));"),
+            "long" | "longlong" => format!("long long {var} = _pInt(_extract(\"{name}\"));"),
+            "double" => format!("double {var} = _pDbl(_extract(\"{name}\"));"),
+            "float" => format!("float {var} = (float)_pDbl(_extract(\"{name}\"));"),
+            "bool" => format!("bool {var} = _pBool(_extract(\"{name}\"));"),
+            "char" => format!("string _{var}_s = _pStr(_extract(\"{name}\")); char {var} = _{var}_s.empty() ? ' ' : _{var}_s[0];"),
+            "string" => format!("string {var} = _pStr(_extract(\"{name}\"));"),
+            "vector<int>" => format!("vector<int> {var} = _pVI(_extract(\"{name}\"));"),
+            "vector<longlong>" => format!("vector<long long> {var} = _pVLL(_extract(\"{name}\"));"),
+            "vector<double>" => format!("vector<double> {var} = _pVD(_extract(\"{name}\"));"),
+            "vector<string>" => format!("vector<string> {var} = _pVS(_extract(\"{name}\"));"),
+            "vector<char>" => format!("vector<char> {var} = _pVC(_extract(\"{name}\"));"),
+            "vector<vector<int>>" => format!("vector<vector<int>> {var} = _pVVI(_extract(\"{name}\"));"),
+            "vector<vector<longlong>>" => format!("vector<vector<long long>> {var} = _pVVLL(_extract(\"{name}\"));"),
+            "vector<vector<string>>" => format!("vector<vector<string>> {var} = _pVVS(_extract(\"{name}\"));"),
+            _ => return fallback,
+        };
+        code.push_str(&format!("    {expr}\n"));
+        arg_names.push(var);
+    }
+
+    let call = format!("sol.{}({})", method, arg_names.join(", "));
+    code.push_str("    Solution sol;\n");
+    match ret.as_str() {
+        "void" => code.push_str(&format!("    {call};\n")),
+        "bool" => code.push_str(&format!("    cout << ({call} ? \"true\" : \"false\") << '\\n';\n")),
+        "int" | "long" | "longlong" | "double" | "float" | "char" | "string" => {
+            code.push_str(&format!("    cout << {call} << '\\n';\n"));
+        }
+        "vector<int>" | "vector<longlong>" | "vector<double>" => {
+            code.push_str(&format!(
+                "    auto _res = {call};\n    cout << '[';\n    for (size_t i = 0; i < _res.size(); i++) cout << (i ? \", \" : \"\") << _res[i];\n    cout << \"]\\n\";\n"
+            ));
+        }
+        "vector<string>" => {
+            code.push_str(&format!(
+                "    auto _res = {call};\n    cout << '[';\n    for (size_t i = 0; i < _res.size(); i++) cout << (i ? \", \" : \"\") << '\"' << _res[i] << '\"';\n    cout << \"]\\n\";\n"
+            ));
+        }
+        "vector<char>" => {
+            code.push_str(&format!(
+                "    auto _res = {call};\n    cout << '[';\n    for (size_t i = 0; i < _res.size(); i++) cout << (i ? \", \" : \"\") << '\\'' << _res[i] << '\\'';\n    cout << \"]\\n\";\n"
+            ));
+        }
+        "vector<vector<int>>" | "vector<vector<longlong>>" => {
+            code.push_str(&format!(
+                "    auto _res = {call};\n    cout << '[';\n    for (size_t i = 0; i < _res.size(); i++) {{ if (i) cout << \", \"; cout << '['; for (size_t j = 0; j < _res[i].size(); j++) cout << (j ? \", \" : \"\") << _res[i][j]; cout << ']'; }}\n    cout << \"]\\n\";\n"
+            ));
+        }
+        "vector<vector<string>>" => {
+            code.push_str(&format!(
+                "    auto _res = {call};\n    cout << '[';\n    for (size_t i = 0; i < _res.size(); i++) {{ if (i) cout << \", \"; cout << '['; for (size_t j = 0; j < _res[i].size(); j++) cout << (j ? \", \" : \"\") << '\"' << _res[i][j] << '\"'; cout << ']'; }}\n    cout << \"]\\n\";\n"
+            ));
+        }
+        _ => return fallback,
+    }
+    code.push_str("    return 0;\n}");
+    code
 }
 
 fn zed_cpp_snippet_path() -> Option<PathBuf> {
@@ -914,6 +1211,22 @@ mod tests {
         assert_eq!(p.safe_name(), "D1_Add_and_Protect_easy_version");
         assert_eq!(p.safe_group(), "Codeforces_-_Round_999_Div_2");
         assert_eq!(p.submit_url(), "https://codeforces.com/contest/2000/submit");
+        assert_eq!(
+            crate::model::derive_submit_url("https://cses.fi/problemset/task/1068"),
+            "https://cses.fi/problemset/submit/1068/"
+        );
+        assert_eq!(
+            crate::model::derive_submit_url("https://www.codechef.com/problems/TEST"),
+            "https://www.codechef.com/submit/TEST"
+        );
+        assert_eq!(
+            crate::model::derive_submit_url("https://www.codechef.com/START100/problems/FOO"),
+            "https://www.codechef.com/START100/submit/FOO"
+        );
+        assert_eq!(
+            crate::model::derive_submit_url("https://www.geeksforgeeks.org/problems/two-sum/1"),
+            "https://www.geeksforgeeks.org/problems/two-sum/1"
+        );
     }
 
     #[test]
@@ -1000,5 +1313,27 @@ mod tests {
         assert!(scan_problems(&tmp, "cpp").is_empty());
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_gfg_cpp_harness_generation() {
+        let tpl_perm = "class Solution {\n  public:\n    vector<string> permutation(string& s) {\n        return {s};\n    }\n};";
+        let h_perm = build_gfg_cpp_harness(tpl_perm);
+        assert!(h_perm.contains("string _arg_s = _pStr(_extract(\"s\"));"));
+        assert!(h_perm.contains("sol.permutation(_arg_s)"));
+
+        let tpl_bfs = "class Solution {\n  public:\n    vector<int> bfs(vector<vector<int>> &adj) {\n        return {};\n    }\n};";
+        let h_bfs = build_gfg_cpp_harness(tpl_bfs);
+        assert!(h_bfs.contains("vector<vector<int>> _arg_adj = _pVVI(_extract(\"adj\"));"));
+        assert!(h_bfs.contains("sol.bfs(_arg_adj)"));
+
+        let tpl_color = "class Solution {\n  public:\n    bool graphColoring(vector<vector<int>> &adj, int m) {\n        return true;\n    }\n};";
+        let h_color = build_gfg_cpp_harness(tpl_color);
+        assert!(h_color.contains("sol.graphColoring(_arg_adj, _arg_m)"));
+        assert!(h_color.contains("\"true\" : \"false\""));
+
+        let tpl_node = "class Solution {\n  public:\n    void dfs(Node* root) {}\n};";
+        let h_node = build_gfg_cpp_harness(tpl_node);
+        assert!(h_node.contains("// Write local tests here"));
     }
 }

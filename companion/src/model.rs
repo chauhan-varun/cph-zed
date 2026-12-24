@@ -110,6 +110,9 @@ pub struct Problem {
     pub batch: BatchInfo,
     #[serde(rename = "customChecker", default)]
     pub custom_checker: CustomChecker,
+    /// Optional starter code template (e.g. GFG's `class Solution { ... }`).
+    #[serde(rename = "codeTemplate", default, skip_serializing_if = "Option::is_none")]
+    pub code_template: Option<String>,
     /// Used by VS Code CPH `.cph/*.prob` files to point directly at the solution file.
     #[serde(rename = "srcPath", default, skip_serializing_if = "Option::is_none")]
     pub src_path: Option<String>,
@@ -205,8 +208,16 @@ pub fn derive_submit_url(url: &str) -> String {
 
     // CSES:
     //   https://cses.fi/problemset/task/1068 -> https://cses.fi/problemset/submit/1068/
-    if trimmed.contains("cses.fi/problemset/task/") {
-        return format!("{}/", trimmed.replace("/task/", "/submit/"));
+    //   https://cses.fi/<section>/task/1068  -> https://cses.fi/<section>/submit/1068/
+    if trimmed.contains("cses.fi/") && trimmed.contains("/task/") {
+        return format!("{}/", trimmed.replacen("/task/", "/submit/", 1));
+    }
+
+    // CodeChef:
+    //   https://www.codechef.com/problems/FOO         -> https://www.codechef.com/submit/FOO
+    //   https://www.codechef.com/START100/problems/FOO -> https://www.codechef.com/START100/submit/FOO
+    if trimmed.contains("codechef.com/") && trimmed.contains("/problems/") {
+        return trimmed.replacen("/problems/", "/submit/", 1);
     }
 
     trimmed.to_string()
@@ -394,7 +405,8 @@ pub struct PendingSubmit {
     pub picked_up: bool,
 }
 
-/// Exact payload format expected by `agrawal-d/cph-submit` on `GET /getSubmit`.
+/// Exact payload format expected by `agrawal-d/cph-submit` on `GET /getSubmit`,
+/// plus optional `language` and `submitUrl` extensions for non-Codeforces judges.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CphSubmitResponse {
@@ -404,9 +416,13 @@ pub struct CphSubmitResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub submit_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source_code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 impl CphSubmitResponse {
@@ -415,8 +431,10 @@ impl CphSubmitResponse {
             empty: true,
             problem_name: None,
             url: None,
+            submit_url: None,
             source_code: None,
             language_id: None,
+            language: None,
         }
     }
 
@@ -425,8 +443,10 @@ impl CphSubmitResponse {
             empty: false,
             problem_name: Some(p.problem_name.clone()),
             url: Some(p.url.clone()),
+            submit_url: Some(p.submit_url.clone()),
             source_code: Some(p.source_code.clone()),
             language_id: Some(p.language_id),
+            language: Some(p.language.clone()),
         }
     }
 }
